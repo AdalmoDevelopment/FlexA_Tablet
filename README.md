@@ -109,6 +109,13 @@ usa la que lleva la app.
 Los cambios se guardan en `tablet-config.json` (no se versiona) y **tienen prioridad sobre el `.env`**:
 si cambias una de esas variables en el `.env` y no se nota, usa *Restaurar valores originales*.
 
+### Desinstalar
+
+En el mismo panel, abajo: **Desinstalar FlexA de esta tablet**. Tras confirmar, Windows pide permiso de administrador
+(si se deniega, no se quita nada) y `desinstalar.ps1` borra la app, su configuración, los accesos directos, la tarea
+diaria y la regla del firewall. Git y Node.js se quedan. Solo actúa en `C:\FlexA_Tablet` o `C:\FichaFlex_Tablet_React`.
+La tablet sigue en FlexA: quita allí su clave si no se va a volver a instalar.
+
 ### Editando el `.env`
 
 1. Edita el `.env` (acceso directo *Ver_Config_ENV*).

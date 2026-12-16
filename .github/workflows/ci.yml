@@ -28,12 +28,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Sintaxis de setup.ps1 (PowerShell 5.1, el de las tablets)
+      - name: Sintaxis de los .ps1 (PowerShell 5.1, el de las tablets)
         shell: powershell
         run: |
           $errores = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\setup.ps1", [ref]$null, [ref]$errores)
-          if ($errores) { $errores | ForEach-Object { Write-Host $_ }; exit 1 }
+          foreach ($f in 'setup.ps1', 'desinstalar.ps1') {
+            [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\$f", [ref]$null, [ref]$errores)
+            if ($errores) { $errores | ForEach-Object { Write-Host $_ }; exit 1 }
+          }
       # Informativo: hay errores antiguos por limpiar
       - run: npm run lint
         continue-on-error: true
