@@ -2,10 +2,10 @@
 # aparte con la app abierta: si algo falla ahí, la tablet sigue como estaba. Solo entonces se cierra
 # la app, se cambia y se comprueba que arranca; si no arranca, se vuelve a la versión anterior.
 param(
-    # Ruta del proyecto
-    [string]$projectDir = "C:\FichaFlex_Tablet_React",
+    # Ruta del proyecto. Las tablets instaladas antes del cambio de nombre siguen en su carpeta
+    [string]$projectDir = $(if (Test-Path "C:\FichaFlex_Tablet_React") { "C:\FichaFlex_Tablet_React" } else { "C:\FlexA_Tablet" }),
     # URL del repo
-    [string]$gitRepoUrl = "https://github.com/AdalmoDevelopment/FichaFlex_Tablet.git",
+    [string]$gitRepoUrl = "https://github.com/AdalmoDevelopment/FlexA_Tablet.git",
     # Instalación con los datos ya puestos: el .json que deja el asistente descargado de FlexA
     # (Config > Tablets). No pregunta nada. Sirve también para pasar a FlexA una tablet ya instalada
     [string]$Config,
@@ -33,12 +33,16 @@ $desktopPath = [Environment]::GetFolderPath("Desktop")
 # Ruta del archivo .env
 $envFilePath = Join-Path $projectDir ".env"
 
-# Rutas de accesos directos
-$shortcutStartPath = Join-Path $desktopPath "Start_FichaFlex.lnk"
-$shortcutEnvPath = Join-Path $desktopPath "Ver_Config_ENV.lnk"
-$startupShortcutPath = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\FichaFlex_Autostart.lnk"
+# Nombre de los accesos directos, la tarea y la regla del firewall. Las tablets de antes del cambio de nombre
+# conservan los suyos: con otros quedarían duplicados y la app se abriría y actualizaría dos veces
+$nombre = if ((Split-Path $projectDir -Leaf) -like "FichaFlex*") { "FichaFlex" } else { "FlexA" }
 
-# api_key de la app registrada en FichaFlex Web (POST /api/config/notification-apps). No se
+# Rutas de accesos directos
+$shortcutStartPath = Join-Path $desktopPath "Start_$nombre.lnk"
+$shortcutEnvPath = Join-Path $desktopPath "Ver_Config_ENV.lnk"
+$startupShortcutPath = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\${nombre}_Autostart.lnk"
+
+# api_key de la app registrada en FlexA (POST /api/config/notification-apps). No se
 # commitea: se rellena solo en la copia del instalador, no en la del repo
 $notificationsApiKey = ''
 
@@ -47,11 +51,7 @@ $notificationsApiKey = ''
 $envDefaults = [ordered]@{
     FLEXA_BACK_URL        = "'https://flexa.adalmo.com:3002'"
     NOTIFICATIONS_API_KEY = "'$notificationsApiKey'"
-    # Clave para fichar a través de FlexA; vacía, la tablet va directa a MySQL. También se pone en el panel
-    FLEXA_TABLET_KEY      = ""
     PRE_PROD              = ""
-    # Respaldo: el PIN del panel de configuración se asigna en FlexA (Config > Tablets)
-    CONFIG_PIN            = ""
     # Se calcula en Add-MissingEnvVars: las tablets antiguas lo mostraban según las credenciales
     VITE_ANTICIPOS_ENABLED = "'false'"
 }
@@ -171,18 +171,19 @@ function Add-MissingEnvVars {
     }
 }
 
-# Quita del .env las credenciales de Microsoft, que la app ya no usa. Solo con la versión nueva ya en
-# marcha: si hubiera que volver atrás, la anterior las necesita para mostrar el botón de anticipos
-function Remove-MicrosoftCredentials {
+# Quita del .env lo que la app ya no usa, credenciales de Microsoft incluidas. Solo con la versión nueva ya
+# en marcha: si hubiera que volver atrás, la anterior las necesita para mostrar el botón de anticipos.
+# VITE_HOST_GLOBAL tampoco se usa, pero se deja: las versiones anteriores a la 3.1 no fichan sin ella
+function Remove-UnusedEnvVars {
     $content = [IO.File]::ReadAllText($envFilePath)
     if ($content -notmatch '(?m)^\s*VITE_ANTICIPOS_ENABLED\s*=') { return }
-    $clean = [regex]::Replace($content, '(?m)^[ \t]*(VITE_)?(TENANT_ID|CLIENT_ID|CLIENT_SECRET)[ \t]*=.*(\r?\n|\z)', '')
+    $clean = [regex]::Replace($content, '(?m)^[ \t]*((VITE_)?(TENANT_ID|CLIENT_ID|CLIENT_SECRET)|VITE_TAG_VERSION_(PREFIX|SUFFIX)|VITE_TEXT_COLOR_(TIME|VERSION|DATETIME)|FLEXA_TABLET_KEY|CONFIG_PIN)[ \t]*=.*(\r?\n|\z)', '')
     if ($clean -eq $content) { return }
     # Se escribe aparte y se sustituye: un corte de luz a medias no deja la tablet sin .env
     $tmp = "$envFilePath.tmp"
     [IO.File]::WriteAllText($tmp, $clean, (New-Object Text.UTF8Encoding $true))
     Move-Item -LiteralPath $tmp -Destination $envFilePath -Force
-    Write-Host "Credenciales de Microsoft eliminadas del .env"
+    Write-Host "Variables que ya no se usan eliminadas del .env"
 }
 
 # Ejecuta un comando y lanza un error si falla. Va por cmd para que los errores (stderr) también
@@ -244,6 +245,17 @@ function Wait-App([string]$version) {
         Start-Sleep -Seconds 2
     }
     return $false
+}
+
+# El repo ha cambiado de nombre y las tablets ya instaladas apuntan al antiguo, que solo funciona mientras
+# GitHub lo redirija. Se cambia cuando el nuevo responde; si no, se sigue con el que había
+function Update-Origin {
+    if ((git remote get-url origin) -eq $gitRepoUrl) { return }
+    # Sin pedir usuario: la tarea nocturna se quedaría esperando
+    $env:GIT_TERMINAL_PROMPT = "0"
+    cmd /d /c "git -c credential.helper= ls-remote --exit-code `"$gitRepoUrl`" refs/heads/$branch >nul 2>&1"
+    if ($LASTEXITCODE -ne 0) { Write-Host "AVISO: $gitRepoUrl no responde, se mantiene el origen actual"; return }
+    Invoke-Checked "git remote set-url origin `"$gitRepoUrl`""
 }
 
 # Deja la versión $commit compilada en $stagingDir sin tocar la que está en marcha
@@ -323,7 +335,6 @@ $isNewInstall = -not (Test-Path $envFilePath)
 if ($isNewInstall -and -not $instalacion) {
     Write-Host "Vamos a configurar los valores de entorno (.env)..."
 
-    $viteHost = Read-Host "VITE_HOST_GLOBAL (IP o dominio del backend)"
     $dbHost = Read-Host "DB_HOST (servidor base de datos)"
     $dbPort = Read-Host "DB_PORT (puerto base de datos, default 3306)"
     if (-not $dbPort) { $dbPort = 3306 }
@@ -331,7 +342,6 @@ if ($isNewInstall -and -not $instalacion) {
     $dbUser = Read-Host "DB_USER"
     $dbPass = Read-Host "DB_PASSWORD"
     $dbName = Read-Host "DB_DATABASE"
-    $configPin = Read-Host "PIN de respaldo del panel de configuración (4 cifras o más; vacío = solo el de FlexA)"
     $conAnticipos = Read-Host "¿Mostrar el botón de anticipos? (si/no)"
     $anticipos = if ($conAnticipos -match '^\s*(s|si|sí|y|yes)\s*$') { 'true' } else { 'false' }
     $esTest = Read-Host "¿Es tablet de test? (si/no)"
@@ -369,13 +379,10 @@ if ($isNewInstall -and $instalacion) {
     $envContent = @"
 # Creado por el asistente de FlexA. Lo que se cambia en el panel de la tablet (tablet-config.json) tiene prioridad
 VITE_DELEGACION_GLOBAL = '$($instalacion.tablet)'
-VITE_TAG_VERSION_PREFIX = 'SV'
-VITE_TAG_VERSION_SUFFIX = 'aws'
 VITE_EMPRESA_GLOBAL = '$($c.empresa)'
 VITE_BACKGROUND_COLOR = '$($c.backgroundColor)'
 VITE_BACKGROUND_COLOR_OPTIONS = '$($c.backgroundColorOptions)'
 VITE_TEXT_COLOR = '$($c.textColor)'
-VITE_HOST_GLOBAL = 'localhost'
 VITE_ANTICIPOS_ENABLED = '$("$($c.anticiposEnabled)".ToLower())'
 FLEXA_BACK_URL = '$($instalacion.flexaUrl)'
 
@@ -388,28 +395,22 @@ PRE_PROD = $(if ($branch -eq 'pre-prod') { 'true' })
     $envContent = @"
 # Datos únicos que envía esta tablet junto a los datos de fichaje
 VITE_DELEGACION_GLOBAL = 'Ses Veles Central'
-VITE_TAG_VERSION_PREFIX = 'SV'
-VITE_TAG_VERSION_SUFFIX = 'aws'
 VITE_EMPRESA_GLOBAL = 'adalmo'
 VITE_BACKGROUND_COLOR = '#7372a8'
 VITE_BACKGROUND_COLOR_OPTIONS = '#7372a8'
 VITE_TEXT_COLOR = 'white'
-VITE_HOST_GLOBAL = "$viteHost"
 DB_HOST = "$dbHost"
 DB_PORT = $dbPort
 DB_USER = "$dbUser"
 DB_PASSWORD = "$dbPass"
 DB_DATABASE = "$dbName"
 
-#Notificaciones (anticipos, fichajes en día no laboral) vía FichaFlex Web
+#Notificaciones (anticipos, fichajes en día no laboral) vía FlexA
 FLEXA_BACK_URL = $($envDefaults.FLEXA_BACK_URL)
 NOTIFICATIONS_API_KEY = $($envDefaults.NOTIFICATIONS_API_KEY)
 
 #Tablet de test: true → el setup despliega la rama pre-prod; vacío → main
 PRE_PROD = $preProd
-
-#PIN de respaldo del panel de configuración (manda el asignado en FlexA)
-CONFIG_PIN = '$configPin'
 
 #Botón de anticipos
 VITE_ANTICIPOS_ENABLED = '$anticipos'
@@ -426,7 +427,8 @@ VITE_ANTICIPOS_ENABLED = '$anticipos'
 $startCommand = "cd '$projectDir'; if (-not (Test-Path 'dist\index.html')) { npm.cmd run build }; npm.cmd run start"
 $powershellPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 
-if (-not $SoloDespliegue) {
+# Que falle algo de esto (permisos, antivirus) no impide actualizar la app
+if (-not $SoloDespliegue) { try {
 
 # Crear acceso directo para iniciar app. Se recrea siempre para que los cambios en
 # $startCommand lleguen también a las tablets ya instaladas
@@ -436,7 +438,7 @@ $shortcut.TargetPath = $powershellPath
 $shortcut.Arguments = "-NoExit -Command `"$startCommand`""
 $shortcut.WorkingDirectory = $projectDir
 $shortcut.WindowStyle = 1
-$shortcut.Description = "Iniciar FichaFlex"
+$shortcut.Description = "Iniciar FlexA"
 $shortcut.IconLocation = "$projectDir\src\assets\favicon.ico"
 $shortcut.Save()
 
@@ -456,7 +458,7 @@ $shortcut = $shell.CreateShortcut($startupShortcutPath)
 $shortcut.TargetPath = $powershellPath
 $shortcut.Arguments = "-WindowStyle Hidden -ExecutionPolicy Bypass -Command `"$startCommand`""
 $shortcut.WorkingDirectory = $projectDir
-$shortcut.Description = "Inicio automático FichaFlex"
+$shortcut.Description = "Inicio automático FlexA"
 $shortcut.IconLocation = "$projectDir\src\assets\favicon.ico"
 $shortcut.WindowStyle = 7
 $shortcut.Save()
@@ -466,7 +468,7 @@ $shortcut.Save()
 # cerrada" (el equipo responde) de "sin red / apagada". Windows lo bloquea por defecto.
 # Idempotente: solo se crea si no existe. Necesita permisos de administrador (la tarea diaria
 # corre con /RL HIGHEST); si falla, la app sigue funcionando igual.
-$pingRuleName = "FichaFlex - Ping desde FlexA"
+$pingRuleName = "$nombre - Ping desde FlexA"
 netsh advfirewall firewall show rule name="$pingRuleName" > $null 2>&1
 if ($LASTEXITCODE -ne 0) {
     netsh advfirewall firewall add rule name="$pingRuleName" protocol=icmpv4:8,any dir=in action=allow > $null
@@ -476,21 +478,23 @@ if ($LASTEXITCODE -ne 0) {
 
 # Programar tarea diaria para ejecutar este script y mantener la tablet actualizada
 
-$taskName = "FichaFlex_AutoStart_Diario"
+$taskName = "${nombre}_AutoStart_Diario"
 $scriptPath = "$projectDir\setup.ps1"  # Asegúrate que es la ruta correcta del script en C:
 $hora = "00:00"
 
 # Comando para crear tarea diaria que ejecuta el script con permisos elevados
 schtasks /Create /F /SC DAILY /TN $taskName /TR "powershell -ExecutionPolicy Bypass -File `"$scriptPath`"" /ST $hora /RL HIGHEST
 
-Write-Host "Tarea diaria '$taskName' programada para ejecutarse a las $hora cada día."
+if ($LASTEXITCODE -eq 0) { Write-Host "Tarea diaria '$taskName' programada para ejecutarse a las $hora cada día." }
+else { Write-Host "AVISO: no se pudo programar la tarea diaria (¿sin permisos de administrador?)." }
 
-}
+} catch { Write-Host "AVISO: accesos directos o tarea diaria sin terminar: $_" } }
 
 # Actualizar la app. Va lo último: los accesos directos y la tarea quedan listos aunque esto falle
 $exitCode = 0
 try {
     # Sin red no hay nada que actualizar, pero la app tiene que quedar abierta igualmente
+    Update-Origin
     Invoke-Checked "git fetch origin $branch"
     $target = git rev-parse "origin/$branch"
     if ($LASTEXITCODE -ne 0) { throw "No existe origin/$branch" }
@@ -501,7 +505,7 @@ try {
     # api key) ni si el otro es anterior a -Relanzado
     if (-not $Relanzado -and -not $notificationsApiKey -and
         (git rev-parse "${target}:setup.ps1") -ne (git hash-object --path setup.ps1 $PSCommandPath)) {
-        $newSetup = Join-Path $env:TEMP "fichaflex-setup.ps1"
+        $newSetup = Join-Path $env:TEMP "flexa-setup.ps1"
         Invoke-Checked "git show ${target}:setup.ps1 > `"$newSetup`""
         if (Select-String -Path $newSetup -Pattern '[switch]$Relanzado' -SimpleMatch -Quiet) {
             Write-Host "Hay un setup.ps1 nuevo: continúo con él"
@@ -521,7 +525,7 @@ try {
         Write-Host "El commit $target ya falló en esta tablet. No se reintenta (usa -Force)"
     } elseif ($target -eq $current -and $complete -and -not $Force) {
         Write-Host "Ya está en la última versión ($current)"
-        Remove-MicrosoftCredentials
+        Remove-UnusedEnvVars
         # La configuración nueva se aplica al arrancar (la app se abre más abajo)
         if ($instalacion) { Stop-App }
     } else {
@@ -529,7 +533,7 @@ try {
         Build-Staging $target
         Switch-Version $target $current
         if (Test-Path $failedFile) { Remove-Item $failedFile }
-        Remove-MicrosoftCredentials
+        Remove-UnusedEnvVars
         Write-Host "Actualizada correctamente"
     }
 } catch {

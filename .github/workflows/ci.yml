@@ -37,3 +37,31 @@ jobs:
       # Informativo: hay errores antiguos por limpiar
       - run: npm run lint
         continue-on-error: true
+
+  # Con pre-prod en verde, deja abierta la PR a main. Fusionarla, que es lo que publica en producción, es manual
+  pr-a-main:
+    needs: comprobar
+    if: github.event_name == 'push' && github.ref == 'refs/heads/pre-prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Crear o actualizar la PR
+        run: |
+          if [ "$(git rev-list --count origin/main..HEAD)" = 0 ]; then echo "Nada que publicar"; exit 0; fi
+          titulo="Publicar $(jq -r .version package.json) en producción"
+          { echo "Al fusionar, las tablets de producción se actualizan esa noche."; echo
+            git log --no-merges --format='- %s (%h)' origin/main..HEAD; } > "$RUNNER_TEMP/cuerpo.md"
+          numero=$(gh pr list --base main --head pre-prod --state open --json number --jq '.[0].number // empty')
+          if [ -n "$numero" ]; then
+            gh pr edit "$numero" --title "$titulo" --body-file "$RUNNER_TEMP/cuerpo.md"
+          else
+            gh pr create --base main --head pre-prod --title "$titulo" --body-file "$RUNNER_TEMP/cuerpo.md"
+          fi

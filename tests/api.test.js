@@ -128,6 +128,9 @@ describe("GET /api/health", () => {
   });
 });
 
+// Como lo guarda FlexA en tablets.config_pin_hash
+const hash = (pin) => `scrypt$abcd$${crypto.scryptSync(pin, "abcd", 32).toString("hex")}`;
+
 // ─── /api/config ───
 
 describe("/api/config", () => {
@@ -136,32 +139,30 @@ describe("/api/config", () => {
   const acceso = (pin) => request("POST", "/api/config/acceso", { pin });
   // Primera consulta de cada petición: el PIN asignado en FlexA
   const pinFile = `${file}.pin`;
-  const hash = (pin) => `scrypt$abcd$${crypto.scryptSync(pin, "abcd", 32).toString("hex")}`;
   const pinFlexa = (pin) => pool.query.mockResolvedValueOnce([pin ? [{ config_pin_hash: hash(pin) }] : []]);
 
   beforeEach(() => {
     process.env.TABLET_CONFIG_FILE = file;
     process.env.TABLET_PIN_FILE = pinFile;
-    process.env.CONFIG_PIN = "4321";
     fs.rmSync(file, { force: true });
-    fs.rmSync(pinFile, { force: true });
+    // Último PIN conocido: vale si un test no simula la consulta
+    fs.writeFileSync(pinFile, JSON.stringify({ hash: hash("4321") }));
   });
   afterAll(() => {
     fs.rmSync(file, { force: true });
     delete process.env.TABLET_CONFIG_FILE;
-    delete process.env.CONFIG_PIN;
     fs.rmSync(pinFile, { force: true });
     delete process.env.TABLET_PIN_FILE;
   });
 
-  test("con PIN en FlexA manda ese y el del .env deja de valer", async () => {
+  test("el PIN de FlexA manda sobre el último conocido", async () => {
     pinFlexa("9876");
     expect((await acceso("4321")).status).toBe(403);
     pinFlexa("9876");
     expect((await acceso("9876")).status).toBe(200);
   });
 
-  test("sin BD vale el último PIN de FlexA conocido; si se quita allí, vuelve el del .env", async () => {
+  test("sin BD vale el último PIN de FlexA conocido; si se quita allí, no se puede entrar", async () => {
     pinFlexa("9876");
     await acceso("9876");
     pool.query.mockRejectedValueOnce(new Error("Connection lost"));
@@ -169,12 +170,12 @@ describe("/api/config", () => {
     pool.query.mockRejectedValueOnce(new Error("Connection lost"));
     expect((await acceso("9876")).status).toBe(200);
     pinFlexa(null);
-    expect((await acceso("4321")).status).toBe(200);
+    expect((await acceso("9876")).status).toBe(503);
   });
 
-  test("sin la columna en la BD vale el del .env", async () => {
+  test("503 sin la columna en la BD", async () => {
     pool.query.mockRejectedValueOnce(Object.assign(new Error("Unknown column"), { code: "ER_BAD_FIELD_ERROR" }));
-    expect((await acceso("4321")).status).toBe(200);
+    expect((await acceso("4321")).status).toBe(503);
   });
 
   test("sin cambios guardados devuelve un objeto vacío", async () => {
@@ -194,9 +195,8 @@ describe("/api/config", () => {
     await acceso("4321"); // un acierto pone a cero los fallos
   });
 
-  test.each([[""], ["12"], [undefined]])("503 si CONFIG_PIN es %p, aunque se mande el mismo", async (pin) => {
-    if (pin === undefined) delete process.env.CONFIG_PIN;
-    else process.env.CONFIG_PIN = pin;
+  test.each([[""], ["4321"], [undefined]])("503 si no hay PIN en FlexA, con %p", async (pin) => {
+    pinFlexa(null);
     expect((await guardar({ delegacion: "Muro" }, pin)).status).toBe(503);
   });
 
@@ -209,7 +209,7 @@ describe("/api/config", () => {
   });
 
   test("URL de FlexA: panel, si no .env, si no la de producción", async () => {
-    const url = async () => { pinFlexa(null); return (await acceso("4321")).body.flexaUrl; };
+    const url = async () => { pinFlexa("4321"); return (await acceso("4321")).body.flexaUrl; };
     const original = process.env.FLEXA_BACK_URL;
     await guardar({ flexaUrl: "https://otra.test:3002" });
     expect(await url()).toBe("https://otra.test:3002");
@@ -226,12 +226,12 @@ describe("/api/config", () => {
   });
 
   test("acceso: con el PIN devuelve las delegaciones, y una lista vacía si la BD falla", async () => {
-    pinFlexa(null);
+    pinFlexa("4321");
     pool.query.mockResolvedValueOnce([[{ delegacion: "Manacor" }, { delegacion: "Muro" }]]);
     global.fetch.mockResolvedValueOnce({ ok: true, json: async () => [{ id: 1, nombre: "ADALMO", version: null }] });
     expect(await acceso("4321")).toEqual({ status: 200, body: { delegaciones: ["Manacor", "Muro"], flexaUrl: "http://flexa.test", empresas: ["ADALMO"] } });
 
-    pinFlexa(null);
+    pinFlexa("4321");
     pool.query.mockRejectedValueOnce(new Error("Connection lost"));
     expect(await acceso("4321")).toEqual({ status: 200, body: { delegaciones: [], flexaUrl: "http://flexa.test", empresas: [] } });
   });
@@ -251,7 +251,7 @@ describe("/api/config", () => {
 
 describe("con clave de FlexA", () => {
   const CLAVE = `ft_${"a".repeat(32)}`;
-  const VARIABLES = ["TABLET_CONFIG_FILE", "TABLET_PIN_FILE", "CONFIG_PIN", "FLEXA_TABLET_KEY"];
+  const VARIABLES = ["TABLET_CONFIG_FILE", "TABLET_PIN_FILE"];
   let file;
   const flexa = (status, body) => global.fetch.mockResolvedValueOnce({ ok: status < 400, status, json: async () => body });
   const flexaCaida = () => global.fetch.mockRejectedValueOnce(new Error("fetch failed"));
@@ -264,7 +264,7 @@ describe("con clave de FlexA", () => {
     file = path.join(dir, "tablet-config.json");
     process.env.TABLET_CONFIG_FILE = file;
     process.env.TABLET_PIN_FILE = path.join(dir, "tablet-pin.json");
-    process.env.CONFIG_PIN = "4321";
+    fs.writeFileSync(process.env.TABLET_PIN_FILE, JSON.stringify({ hash: hash("4321") }));
     fs.writeFileSync(file, JSON.stringify({ flexaClave: CLAVE }));
     // Pasado el bloqueo por PIN fallido que deja el test anterior
     jest.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60 * 1000);
@@ -296,17 +296,9 @@ describe("con clave de FlexA", () => {
     expect(pool.getConnection).not.toHaveBeenCalled();
   });
 
-  test("la clave también vale desde el .env", async () => {
-    fs.writeFileSync(file, "{}");
-    process.env.FLEXA_TABLET_KEY = CLAVE;
-    flexa(200, []);
-    await request("POST", "/vehiculos");
-    expect(global.fetch.mock.calls[0][1].headers["x-tablet-key"]).toBe(CLAVE);
-  });
-
   test("la clave no sale de la API", async () => {
     expect((await request("GET", "/api/config")).body).toEqual({});
-    flexa(200, { config_pin_hash: null });
+    flexa(200, { config_pin_hash: hash("4321") });
     expect(await guardar({ textColor: "#000000" })).toEqual({ status: 200, body: { textColor: "#000000" } });
     expect(guardado().flexaClave).toBe(CLAVE);
   });
@@ -325,16 +317,16 @@ describe("con clave de FlexA", () => {
 
   test("no guarda una URL o una clave con la que FlexA no responde bien", async () => {
     const antes = guardado();
-    flexa(200, { config_pin_hash: null });
+    flexa(200, { config_pin_hash: hash("4321") });
     flexa(401, {});
     expect((await guardar({ flexaClave: `ft_${"b".repeat(32)}` })).body.error).toMatch(/no reconoce la clave/);
 
-    flexa(200, { config_pin_hash: null });
+    flexa(200, { config_pin_hash: hash("4321") });
     flexaCaida();
     expect((await guardar({ flexaUrl: "https://mal.test" })).body.error).toMatch(/No se puede conectar.*mal\.test/);
     expect(guardado()).toEqual(antes);
 
-    flexa(200, { config_pin_hash: null });
+    flexa(200, { config_pin_hash: hash("4321") });
     flexa(200, []);
     expect((await guardar({ flexaUrl: "https://bien.test" })).status).toBe(200);
     expect(global.fetch.mock.calls.at(-1)[0]).toBe("https://bien.test/api/tablet/vehiculos");

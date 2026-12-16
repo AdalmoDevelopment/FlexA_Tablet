@@ -265,7 +265,7 @@ useEffect(() => {
 		color: config.textColor,
 		opacity: 0.8
 	  }}>
-		{config.versionPrefix}{' '}v{version.version}{config.versionSuffix}
+		v{version.version}
 	  </div>
 
 	  	<div style={{
