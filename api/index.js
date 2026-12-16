@@ -161,7 +161,7 @@ if (!isTest) setInterval(async () => {
   }
 }, 60000);
 
-// Dispara un evento en el notificationService de FichaFlex Web. Destinatarios, plantilla y
+// Dispara un evento en el notificationService de FlexA. Destinatarios, plantilla y
 // remitente los decide la regla de ese event_type en Config → Notificaciones.
 // Fire-and-forget: un fallo solo se registra, nunca afecta a la respuesta de la tablet.
 function emitNotification(eventType, payload, { priority = 'normal', dedupeKey = null } = {}) {
@@ -194,7 +194,7 @@ const soloLocal = (req, res, next) => {
   res.status(403).json({ error: 'Solo disponible desde la tablet' });
 };
 
-// PIN del panel: el asignado en FlexA o, si no hay, CONFIG_PIN del .env (ver tabletPin.js).
+// PIN del panel: el asignado en FlexA (ver tabletPin.js).
 // Tras varios fallos seguidos se bloquea un rato: un PIN de 4 cifras se adivinaría probando.
 const PIN_MAX_FALLOS = 5;
 const PIN_BLOQUEO_MS = 5 * 60 * 1000;
@@ -460,7 +460,7 @@ app.put('/api/update-fichaje', porFlexa('PUT', 'fichaje'), async (req, res) => {
           accion: action,
           hora,
           delegacion,
-          subject: 'Fichaje en día no laboral FichaFlex',
+          subject: 'Fichaje en día no laboral FlexA',
           title: 'Fichaje en día no laboral',
           body: `${registro.usuario} ha fichado el ${registro.fecha} a las ${hora} (día ${registro.tipo_fichaje}) mediante la tablet de ${delegacion}.`,
           link: '/fichajes',
@@ -609,7 +609,7 @@ app.post('/procesarAnticipos', porFlexa('POST', 'anticipo'), async (req, res) =>
       nombre,
       amount,
       delegacion,
-      subject: 'Petición anticipo FichaFlex',
+      subject: 'Petición anticipo FlexA',
       title: 'Petición de anticipo',
       body: `${nombre} ha pedido un anticipo de ${amount} € mediante la tablet de ${delegacion}.`,
       link: '/anticipos',

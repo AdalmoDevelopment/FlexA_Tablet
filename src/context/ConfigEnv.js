@@ -9,9 +9,8 @@ const config = {
         backgroundColorOptions: import.meta.env.VITE_BACKGROUND_COLOR_OPTIONS  || window.env?.VITE_BACKGROUND_COLOR_OPTIONS || 'DEFAULT',
         // Un solo color para todos los textos, el icono de red y el logotipo
         textColor: import.meta.env.VITE_TEXT_COLOR  || window.env?.VITE_TEXT_COLOR || 'DEFAULT',
-        versionPrefix: import.meta.env.VITE_TAG_VERSION_PREFIX  || window.env?.VITE_TAG_VERSION_PREFIX || 'DEFAULT',
-        versionSuffix: import.meta.env.VITE_TAG_VERSION_SUFFIX  || window.env?.VITE_TAG_VERSION_SUFFIX || 'DEFAULT',
-        url: import.meta.env.VITE_HOST_GLOBAL  || window.env?.VITE_HOST_GLOBAL || 'DEFAULT',
+        // La API va dentro de la propia app. Con Vite en desarrollo, el equipo que sirve la página
+        url: window.location.hostname || 'localhost',
         // Muestra el botón de anticipos (ver vite.config.js)
         anticiposEnabled: import.meta.env.VITE_ANTICIPOS_ENABLED === 'true',
     };

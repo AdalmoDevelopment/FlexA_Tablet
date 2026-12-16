@@ -1,4 +1,4 @@
-// Cliente de la API de tablets de FlexA (FichaFlex_Web, server/routes/tablet.js). Con clave puesta, la
+// Cliente de la API de tablets de FlexA (server/routes/tablet.js). Con clave puesta, la
 // tablet ficha a través de FlexA; sin ella, la API local sigue yendo directa a MySQL.
 import { claveFlexa, urlFlexa } from './tabletConfig.js';
 

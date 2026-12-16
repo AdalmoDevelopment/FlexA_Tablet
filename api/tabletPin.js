@@ -1,5 +1,5 @@
 // PIN del panel de configuración. Se asigna en FlexA (Config → Tablets), que guarda su hash en
-// tablets.config_pin_hash. Sin PIN asignado allí vale el CONFIG_PIN del .env.
+// tablets.config_pin_hash. Sin PIN asignado allí el panel no se puede abrir.
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -7,7 +7,7 @@ import path from 'path';
 const ESPERA_MS = 4000;
 const rutaCopia = () => process.env.TABLET_PIN_FILE || path.resolve('tablet-pin.json');
 
-// Mismo formato que FichaFlex_Web, server/utils/pinTablet.js: scrypt$<sal>$<hash>
+// Mismo formato que FlexA, server/utils/pinTablet.js: scrypt$<sal>$<hash>
 const coincideHash = (pin, guardado) => {
   const [tipo, sal, hash] = String(guardado).split('$');
   if (tipo !== 'scrypt' || !sal || !hash) return false;
@@ -49,8 +49,6 @@ async function hashDeFlexa(consultarHash) {
 // consultarHash: async () => hash o null. Devuelve 'ok' | 'incorrecto' | 'sin-pin'
 export async function comprobarPin(consultarHash, pin) {
   const hash = await hashDeFlexa(consultarHash);
-  const pinEnv = (process.env.CONFIG_PIN || '').trim();
-  if (!hash && !/^\d{4,}$/.test(pinEnv)) return 'sin-pin';
-  if (typeof pin !== 'string') return 'incorrecto';
-  return (hash ? coincideHash(pin, hash) : pin === pinEnv) ? 'ok' : 'incorrecto';
+  if (!hash) return 'sin-pin';
+  return typeof pin === 'string' && coincideHash(pin, hash) ? 'ok' : 'incorrecto';
 }

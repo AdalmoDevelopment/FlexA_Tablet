@@ -47,7 +47,7 @@ export const urlFlexa = (config = leerConfig()) =>
   (config.flexaUrl || process.env.FLEXA_BACK_URL || 'https://flexa.adalmo.com:3002').replace(/\/+$/, '');
 
 // Clave para fichar a través de FlexA; sin ella la tablet va directa a MySQL
-export const claveFlexa = (config = leerConfig()) => config.flexaClave || (process.env.FLEXA_TABLET_KEY || '').trim();
+export const claveFlexa = (config = leerConfig()) => config.flexaClave || '';
 
 // Para la pantalla: sin la clave, que solo necesita esta API
 export const sinClave = (config) => Object.fromEntries(Object.entries(config).filter(([k]) => k !== 'flexaClave'));

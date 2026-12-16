@@ -203,7 +203,7 @@ const FichajesPage = ({ onValidCard, userData}) => {
                         color: config.textColor,
                         opacity: 0.7,
                     }}> 
-                        {config.versionPrefix}{' '}v{version.version}{config.versionSuffix}
+                        v{version.version}
                         
                     </h2>
                 </div> */}
