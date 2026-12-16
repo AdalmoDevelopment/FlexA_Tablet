@@ -8,6 +8,10 @@ dotenv.config();
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const { version } = require('../package.json');
+import { aplicarCambios, claveFlexa, guardarConfig, leerConfig, sinClave, urlFlexa } from './tabletConfig.js';
+import { conFlexa, pedirFlexa, porFlexa, probarFlexa } from './flexa.js';
+import { empresasFlexa, imagenPantalla, versionPantalla } from './pantallaInicio.js';
+import { comprobarPin } from './tabletPin.js';
 
 const app = express();
 const PORT = 3000;
@@ -32,6 +36,8 @@ const db = mysql.createPool({
 
 let keepAliveRunning = false;
 
+const delegacionActual = () => leerConfig().delegacion || process.env.VITE_DELEGACION_GLOBAL;
+
 // IP local del equipo, para que FlexA pueda hacerle ping cuando deja de llegar el latido y
 // distinguir "app cerrada" (el equipo responde) de "sin red / apagada" (no responde). Se
 // prefieren las IPs privadas (LAN/VPN) a cualquier otra interfaz.
@@ -50,12 +56,30 @@ let reportarIp = true;
 // En los tests (NODE_ENV=test, lo pone Jest) se importa la app sin latido ni puerto abierto
 const isTest = process.env.NODE_ENV === 'test';
 
+// Latido a través de FlexA. Devuelve { id, delegacion, config_pin_hash }
+const latidoFlexa = async () => {
+  const { status, body } = await pedirFlexa('POST', 'latido', { version, ip: ipLocal() });
+  if (status !== 200) throw new Error(body?.error || `FlexA ha respondido ${status}`);
+  return body;
+};
+
 if (!isTest) setInterval(async () => {
   if (keepAliveRunning) return;
   keepAliveRunning = true;
 
+  if (conFlexa()) {
+    try {
+      await latidoFlexa();
+    } catch (error) {
+      console.error('Error en el latido a FlexA:', error.cause?.code || error.message);
+    } finally {
+      keepAliveRunning = false;
+    }
+    return;
+  }
+
   try {
-    const delegacion = process.env.VITE_DELEGACION_GLOBAL;
+    const delegacion = delegacionActual();
     const conn = await db.getConnection();
 
     try {
@@ -141,7 +165,7 @@ if (!isTest) setInterval(async () => {
 // remitente los decide la regla de ese event_type en Config → Notificaciones.
 // Fire-and-forget: un fallo solo se registra, nunca afecta a la respuesta de la tablet.
 function emitNotification(eventType, payload, { priority = 'normal', dedupeKey = null } = {}) {
-  fetch(`${process.env.FLEXA_BACK_URL}/api/notifications/emit`, {
+  fetch(`${urlFlexa()}/api/notifications/emit`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -155,7 +179,112 @@ function emitNotification(eventType, payload, { priority = 'normal', dedupeKey =
     .catch((err) => console.error(`Error emitiendo ${eventType}:`, err));
 }
 
-app.post('/api/validate', async (req, res) => {
+// Lo consulta setup.ps1 tras actualizar para saber si ha arrancado la versión nueva. No toca la BD
+// a propósito: una caída de MySQL no debe provocar una vuelta atrás.
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, version });
+});
+
+// ─── Configuración de la tablet desde la propia app (ver tabletConfig.js) ───
+
+// La API escucha en toda la red: estas rutas solo se atienden desde la propia tablet
+const soloLocal = (req, res, next) => {
+  const { remoteAddress, localAddress } = req.socket;
+  if (/^(::1|(::ffff:)?127\.)/.test(remoteAddress || '') || remoteAddress === localAddress) return next();
+  res.status(403).json({ error: 'Solo disponible desde la tablet' });
+};
+
+// PIN del panel: el asignado en FlexA o, si no hay, CONFIG_PIN del .env (ver tabletPin.js).
+// Tras varios fallos seguidos se bloquea un rato: un PIN de 4 cifras se adivinaría probando.
+const PIN_MAX_FALLOS = 5;
+const PIN_BLOQUEO_MS = 5 * 60 * 1000;
+let pinFallos = 0;
+let pinBloqueadoHasta = 0;
+
+const hashPin = async () => {
+  if (conFlexa()) return (await latidoFlexa()).config_pin_hash || null;
+  const [rows] = await db.query(
+    'SELECT config_pin_hash FROM tablets WHERE delegacion = ? AND config_pin_hash IS NOT NULL ORDER BY id DESC LIMIT 1',
+    [delegacionActual()]
+  );
+  return rows[0]?.config_pin_hash || null;
+};
+
+const requierePin = async (req, res, next) => {
+  if (Date.now() < pinBloqueadoHasta) {
+    return res.status(429).json({ error: `Demasiados intentos. Espera ${Math.ceil((pinBloqueadoHasta - Date.now()) / 60000)} min` });
+  }
+  const resultado = await comprobarPin(hashPin, req.body?.pin);
+  if (resultado === 'sin-pin') {
+    return res.status(503).json({ error: 'Esta tablet no tiene PIN: asígnalo en FlexA, Config > Tablets' });
+  }
+  if (resultado !== 'ok') {
+    pinFallos += 1;
+    if (pinFallos >= PIN_MAX_FALLOS) {
+      pinFallos = 0;
+      pinBloqueadoHasta = Date.now() + PIN_BLOQUEO_MS;
+    }
+    return res.status(403).json({ error: 'PIN incorrecto' });
+  }
+  pinFallos = 0;
+  next();
+};
+
+app.get('/api/config', soloLocal, (req, res) => {
+  res.json(sinClave(leerConfig()));
+});
+
+// Imagen de la pantalla de inicio subida en FlexA. version null = la que lleva la app
+app.get('/api/pantalla-inicio', async (req, res) => {
+  res.json({ version: await versionPantalla() });
+});
+
+app.get('/api/pantalla-inicio/imagen', (req, res) => {
+  const imagen = imagenPantalla();
+  if (!imagen) return res.status(404).end();
+  res.set({ 'Content-Type': imagen.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+  res.send(imagen.datos);
+});
+
+// Comprueba el PIN y devuelve lo que el panel no sabe: las delegaciones para elegir y la URL de FlexA. Sin BD se puede configurar igualmente
+app.post('/api/config/acceso', soloLocal, requierePin, async (req, res) => {
+  const empresas = async () => (await empresasFlexa().catch(() => [])).map((e) => e.nombre);
+  if (conFlexa()) {
+    // La delegación es la de la clave: no se elige aquí
+    const { delegacion } = await latidoFlexa().catch(() => ({ delegacion: null }));
+    return res.json({ delegaciones: [], flexaUrl: urlFlexa(), conFlexa: true, delegacionFlexa: delegacion, empresas: await empresas() });
+  }
+  try {
+    const [rows] = await db.query(
+      'SELECT delegacion FROM tablets WHERE delegacion IS NOT NULL UNION SELECT nombre FROM delegaciones ORDER BY 1'
+    );
+    res.json({ delegaciones: rows.map((r) => r.delegacion), flexaUrl: urlFlexa(), empresas: await empresas() });
+  } catch (error) {
+    console.error('Error obteniendo las delegaciones:', error);
+    res.json({ delegaciones: [], flexaUrl: urlFlexa(), empresas: await empresas() });
+  }
+});
+
+app.put('/api/config', soloLocal, requierePin, async (req, res) => {
+  try {
+    const { error: errorCambios, config: nueva } = aplicarCambios(req.body.cambios);
+    if (errorCambios) return res.status(400).json({ error: errorCambios });
+    const clave = claveFlexa(nueva);
+    if (clave && (clave !== claveFlexa() || urlFlexa(nueva) !== urlFlexa())) {
+      const errorFlexa = await probarFlexa(urlFlexa(nueva), clave);
+      if (errorFlexa) return res.status(400).json({ error: errorFlexa });
+    }
+    const { error, config } = guardarConfig(req.body.cambios);
+    if (error) return res.status(400).json({ error });
+    console.log('Configuración de la tablet cambiada:', Object.keys(req.body.cambios).join(', '));
+    res.json(sinClave(config));
+  } catch (error) {
+    console.error('Error guardando la configuración:', error);
+    res.status(500).json({ error: 'No se pudo guardar la configuración' });
+  }
+});
+
+app.post('/api/validate', porFlexa('POST', 'validar'), async (req, res) => {
   const { cardNumber } = req.body;
   
   if (!cardNumber) {
@@ -236,7 +365,7 @@ app.post('/api/validate', async (req, res) => {
   }
 });
 
-app.put('/api/update-fichaje', async (req, res) => {
+app.put('/api/update-fichaje', porFlexa('PUT', 'fichaje'), async (req, res) => {
   const { nfc_id, nombre, in_time, out_time, pause_time, restart_time, pause, restart, pauseState, action, delegacion } = req.body;
   let { fechaTarget } = req.body;
   console.log('Datos:', req.body)
@@ -360,7 +489,7 @@ app.put('/api/update-fichaje', async (req, res) => {
   }
 });
 
-app.post('/procesarRegistrosVehiculos', async (req, res) => {
+app.post('/procesarRegistrosVehiculos', porFlexa('POST', 'viaje'), async (req, res) => {
   console.log('Procesando registro de vehículo:', req.body);
   let {
     usuario,
@@ -448,7 +577,7 @@ app.post('/procesarRegistrosVehiculos', async (req, res) => {
   }
 });
 
-app.post('/vehiculos', async (req, res) => {
+app.post('/vehiculos', porFlexa('GET', 'vehiculos'), async (req, res) => {
   console.log('Recibiendo solicitud de vehículos');
 
   try {
@@ -461,7 +590,7 @@ app.post('/vehiculos', async (req, res) => {
   }
 });
 
-app.post('/procesarAnticipos', async (req, res) => {
+app.post('/procesarAnticipos', porFlexa('POST', 'anticipo'), async (req, res) => {
   const { id_user, nombre, amount, delegacion } = req.body;
 
   try {

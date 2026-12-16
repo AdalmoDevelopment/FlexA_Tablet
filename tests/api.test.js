@@ -4,7 +4,11 @@
  * Tests de los endpoints de api/index.js. Se importa la app real (no una copia de los handlers)
  * con MySQL, dotenv y fetch mockeados: así cualquier cambio en la API se prueba de verdad.
  */
+import crypto from "crypto";
+import fs from "fs";
 import http from "http";
+import os from "os";
+import path from "path";
 import mysql from "mysql2/promise";
 import app from "../api/index.js";
 
@@ -94,6 +98,10 @@ afterAll((done) => {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  // Nunca los ficheros reales de esta máquina: con una clave puesta, la API iría por FlexA
+  for (const v of ["CONFIG", "PIN", "PANTALLA"]) {
+    process.env[`TABLET_${v}_FILE`] = path.join(os.tmpdir(), `tablet-test-${process.pid}`, `${v}.json`);
+  }
   pool.getConnection.mockResolvedValue(conn);
   conn.beginTransaction.mockResolvedValue();
   conn.commit.mockResolvedValue();
@@ -105,6 +113,310 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+});
+
+// ─── GET /api/health ───
+
+describe("GET /api/health", () => {
+  test("devuelve la versión sin tocar la BD", async () => {
+    const res = await request("GET", "/api/health", {});
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true, version: require("../package.json").version });
+    expect(pool.query).not.toHaveBeenCalled();
+    expect(pool.getConnection).not.toHaveBeenCalled();
+  });
+});
+
+// ─── /api/config ───
+
+describe("/api/config", () => {
+  const file = path.join(os.tmpdir(), `tablet-config-test-${process.pid}.json`);
+  const guardar = (cambios, pin = "4321") => request("PUT", "/api/config", { pin, cambios });
+  const acceso = (pin) => request("POST", "/api/config/acceso", { pin });
+  // Primera consulta de cada petición: el PIN asignado en FlexA
+  const pinFile = `${file}.pin`;
+  const hash = (pin) => `scrypt$abcd$${crypto.scryptSync(pin, "abcd", 32).toString("hex")}`;
+  const pinFlexa = (pin) => pool.query.mockResolvedValueOnce([pin ? [{ config_pin_hash: hash(pin) }] : []]);
+
+  beforeEach(() => {
+    process.env.TABLET_CONFIG_FILE = file;
+    process.env.TABLET_PIN_FILE = pinFile;
+    process.env.CONFIG_PIN = "4321";
+    fs.rmSync(file, { force: true });
+    fs.rmSync(pinFile, { force: true });
+  });
+  afterAll(() => {
+    fs.rmSync(file, { force: true });
+    delete process.env.TABLET_CONFIG_FILE;
+    delete process.env.CONFIG_PIN;
+    fs.rmSync(pinFile, { force: true });
+    delete process.env.TABLET_PIN_FILE;
+  });
+
+  test("con PIN en FlexA manda ese y el del .env deja de valer", async () => {
+    pinFlexa("9876");
+    expect((await acceso("4321")).status).toBe(403);
+    pinFlexa("9876");
+    expect((await acceso("9876")).status).toBe(200);
+  });
+
+  test("sin BD vale el último PIN de FlexA conocido; si se quita allí, vuelve el del .env", async () => {
+    pinFlexa("9876");
+    await acceso("9876");
+    pool.query.mockRejectedValueOnce(new Error("Connection lost"));
+    expect((await acceso("4321")).status).toBe(403);
+    pool.query.mockRejectedValueOnce(new Error("Connection lost"));
+    expect((await acceso("9876")).status).toBe(200);
+    pinFlexa(null);
+    expect((await acceso("4321")).status).toBe(200);
+  });
+
+  test("sin la columna en la BD vale el del .env", async () => {
+    pool.query.mockRejectedValueOnce(Object.assign(new Error("Unknown column"), { code: "ER_BAD_FIELD_ERROR" }));
+    expect((await acceso("4321")).status).toBe(200);
+  });
+
+  test("sin cambios guardados devuelve un objeto vacío", async () => {
+    expect((await request("GET", "/api/config")).body).toEqual({});
+  });
+
+  test("guarda los cambios, los combina y null vuelve al .env", async () => {
+    expect((await guardar({ delegacion: "Muro", anticiposEnabled: false })).status).toBe(200);
+    await guardar({ textColor: "#FFFFFF", delegacion: null });
+
+    expect((await request("GET", "/api/config")).body).toEqual({ anticiposEnabled: false, textColor: "#FFFFFF" });
+  });
+
+  test.each([["0000"], [""], [null], [4321]])("403 y no guarda con PIN %p", async (pin) => {
+    expect((await guardar({ delegacion: "Muro" }, pin)).status).toBe(403);
+    expect(fs.existsSync(file)).toBe(false);
+    await acceso("4321"); // un acierto pone a cero los fallos
+  });
+
+  test.each([[""], ["12"], [undefined]])("503 si CONFIG_PIN es %p, aunque se mande el mismo", async (pin) => {
+    if (pin === undefined) delete process.env.CONFIG_PIN;
+    else process.env.CONFIG_PIN = pin;
+    expect((await guardar({ delegacion: "Muro" }, pin)).status).toBe(503);
+  });
+
+  test.each([
+    [{ DB_PASSWORD: "x" }], [{ constructor: "x" }], [{ textColor: "red;}" }], [{ empresa: " " }], [{ delegacion: " " }], [null],
+    [{ flexaUrl: "flexa.adalmo.com:3002" }], [{ flexaUrl: "https://flexa.adalmo.com/ruta" }], [{ flexaUrl: "file:///c:/x" }],
+  ])("400 y no guarda con %j", async (cambios) => {
+    expect((await guardar(cambios)).status).toBe(400);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  test("URL de FlexA: panel, si no .env, si no la de producción", async () => {
+    const url = async () => { pinFlexa(null); return (await acceso("4321")).body.flexaUrl; };
+    const original = process.env.FLEXA_BACK_URL;
+    await guardar({ flexaUrl: "https://otra.test:3002" });
+    expect(await url()).toBe("https://otra.test:3002");
+    await guardar({ flexaUrl: null });
+    expect(await url()).toBe("http://flexa.test");
+    delete process.env.FLEXA_BACK_URL;
+    expect(await url()).toBe("https://flexa.adalmo.com:3002");
+    process.env.FLEXA_BACK_URL = original;
+  });
+
+  test("un fichero roto no impide arrancar", async () => {
+    fs.writeFileSync(file, "{roto");
+    expect((await request("GET", "/api/config")).body).toEqual({});
+  });
+
+  test("acceso: con el PIN devuelve las delegaciones, y una lista vacía si la BD falla", async () => {
+    pinFlexa(null);
+    pool.query.mockResolvedValueOnce([[{ delegacion: "Manacor" }, { delegacion: "Muro" }]]);
+    global.fetch.mockResolvedValueOnce({ ok: true, json: async () => [{ id: 1, nombre: "ADALMO", version: null }] });
+    expect(await acceso("4321")).toEqual({ status: 200, body: { delegaciones: ["Manacor", "Muro"], flexaUrl: "http://flexa.test", empresas: ["ADALMO"] } });
+
+    pinFlexa(null);
+    pool.query.mockRejectedValueOnce(new Error("Connection lost"));
+    expect(await acceso("4321")).toEqual({ status: 200, body: { delegaciones: [], flexaUrl: "http://flexa.test", empresas: [] } });
+  });
+
+  test("tras 5 fallos se bloquea 5 minutos, también con el PIN bueno", async () => {
+    const ahora = Date.now();
+    const reloj = jest.spyOn(Date, "now").mockReturnValue(ahora);
+    for (let i = 0; i < 5; i++) expect((await acceso("0000")).status).toBe(403);
+    expect((await acceso("4321")).status).toBe(429);
+
+    reloj.mockReturnValue(ahora + 5 * 60 * 1000 + 1);
+    expect((await acceso("4321")).status).toBe(200);
+  });
+});
+
+// ─── Con clave: a través de FlexA ───
+
+describe("con clave de FlexA", () => {
+  const CLAVE = `ft_${"a".repeat(32)}`;
+  const VARIABLES = ["TABLET_CONFIG_FILE", "TABLET_PIN_FILE", "CONFIG_PIN", "FLEXA_TABLET_KEY"];
+  let file;
+  const flexa = (status, body) => global.fetch.mockResolvedValueOnce({ ok: status < 400, status, json: async () => body });
+  const flexaCaida = () => global.fetch.mockRejectedValueOnce(new Error("fetch failed"));
+  const guardado = () => JSON.parse(fs.readFileSync(file, "utf8"));
+  const guardar = (cambios) => request("PUT", "/api/config", { pin: "4321", cambios });
+  const acceso = (pin) => request("POST", "/api/config/acceso", { pin });
+
+  beforeEach(() => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tablet-flexa-"));
+    file = path.join(dir, "tablet-config.json");
+    process.env.TABLET_CONFIG_FILE = file;
+    process.env.TABLET_PIN_FILE = path.join(dir, "tablet-pin.json");
+    process.env.CONFIG_PIN = "4321";
+    fs.writeFileSync(file, JSON.stringify({ flexaClave: CLAVE }));
+    // Pasado el bloqueo por PIN fallido que deja el test anterior
+    jest.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60 * 1000);
+  });
+  afterEach(() => VARIABLES.forEach((v) => delete process.env[v]));
+
+  test.each([
+    ["POST", "/api/validate", "POST", "validar"],
+    ["PUT", "/api/update-fichaje", "PUT", "fichaje"],
+    ["POST", "/procesarRegistrosVehiculos", "POST", "viaje"],
+    ["POST", "/vehiculos", "GET", "vehiculos"],
+    ["POST", "/procesarAnticipos", "POST", "anticipo"],
+  ])("%s %s → %s %s, sin tocar MySQL", async (metodo, ruta, metodoFlexa, rutaFlexa) => {
+    flexa(404, { success: false, message: "de FlexA" });
+    const res = await request(metodo, ruta, { dato: 1 });
+
+    expect(res).toEqual({ status: 404, body: { success: false, message: "de FlexA" } });
+    const [url, opciones] = global.fetch.mock.calls[0];
+    expect(url).toBe(`http://flexa.test/api/tablet/${rutaFlexa}`);
+    expect(opciones).toMatchObject({ method: metodoFlexa, headers: { "x-tablet-key": CLAVE } });
+    expect(opciones.body).toBe(metodoFlexa === "GET" ? undefined : '{"dato":1}');
+    expect(pool.query).not.toHaveBeenCalled();
+    expect(pool.getConnection).not.toHaveBeenCalled();
+  });
+
+  test("502 si FlexA no responde: no lo intenta por MySQL", async () => {
+    flexaCaida();
+    expect(await request("PUT", "/api/update-fichaje", {})).toMatchObject({ status: 502, body: { success: false } });
+    expect(pool.getConnection).not.toHaveBeenCalled();
+  });
+
+  test("la clave también vale desde el .env", async () => {
+    fs.writeFileSync(file, "{}");
+    process.env.FLEXA_TABLET_KEY = CLAVE;
+    flexa(200, []);
+    await request("POST", "/vehiculos");
+    expect(global.fetch.mock.calls[0][1].headers["x-tablet-key"]).toBe(CLAVE);
+  });
+
+  test("la clave no sale de la API", async () => {
+    expect((await request("GET", "/api/config")).body).toEqual({});
+    flexa(200, { config_pin_hash: null });
+    expect(await guardar({ textColor: "#000000" })).toEqual({ status: 200, body: { textColor: "#000000" } });
+    expect(guardado().flexaClave).toBe(CLAVE);
+  });
+
+  test("el PIN y la delegación del panel vienen de FlexA; sin conexión vale el último PIN", async () => {
+    const config_pin_hash = `scrypt$ab$${crypto.scryptSync("9876", "ab", 32).toString("hex")}`;
+    flexa(200, { delegacion: "Test", config_pin_hash });
+    flexa(200, { delegacion: "Test", config_pin_hash });
+    expect((await acceso("9876")).body).toEqual({
+      delegaciones: [], flexaUrl: "http://flexa.test", conFlexa: true, delegacionFlexa: "Test", empresas: [],
+    });
+    flexaCaida();
+    flexaCaida();
+    expect(await acceso("9876")).toMatchObject({ status: 200, body: { delegacionFlexa: null } });
+  });
+
+  test("no guarda una URL o una clave con la que FlexA no responde bien", async () => {
+    const antes = guardado();
+    flexa(200, { config_pin_hash: null });
+    flexa(401, {});
+    expect((await guardar({ flexaClave: `ft_${"b".repeat(32)}` })).body.error).toMatch(/no reconoce la clave/);
+
+    flexa(200, { config_pin_hash: null });
+    flexaCaida();
+    expect((await guardar({ flexaUrl: "https://mal.test" })).body.error).toMatch(/No se puede conectar.*mal\.test/);
+    expect(guardado()).toEqual(antes);
+
+    flexa(200, { config_pin_hash: null });
+    flexa(200, []);
+    expect((await guardar({ flexaUrl: "https://bien.test" })).status).toBe(200);
+    expect(global.fetch.mock.calls.at(-1)[0]).toBe("https://bien.test/api/tablet/vehiculos");
+  });
+
+  test("quitar la clave vuelve a MySQL aunque FlexA no responda", async () => {
+    flexaCaida();
+    expect((await guardar({ flexaClave: null })).status).toBe(200);
+    pool.query.mockResolvedValueOnce([[{ matricula: "1" }]]);
+    expect((await request("POST", "/vehiculos")).body).toEqual([{ matricula: "1" }]);
+  });
+});
+
+// ─── Imagen de inicio ───
+
+describe("/api/pantalla-inicio", () => {
+  const PNG = Buffer.from("imagen");
+  let ahora = Date.now() + 60 * 60 * 1000;
+  let file;
+  let lista;
+  let caida;
+  const version = async () => (await request("GET", "/api/pantalla-inicio")).body.version;
+  const descargas = () => global.fetch.mock.calls.filter(([u]) => /empresas-tablet\/\d/.test(u));
+  const pasan = (min) => { ahora += min * 60 * 1000; };
+  const usarEmpresa = (empresa) => fs.writeFileSync(file, JSON.stringify({ empresa }));
+
+  beforeEach(() => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tablet-pantalla-"));
+    file = path.join(dir, "config.json");
+    process.env.TABLET_CONFIG_FILE = file;
+    process.env.TABLET_PANTALLA_FILE = path.join(dir, "pantalla.json");
+    lista = [{ id: 1, nombre: "ADALMO", version: 100 }, { id: 3, nombre: "DRA BALEAR", version: null }];
+    caida = false;
+    pasan(60);
+    jest.spyOn(Date, "now").mockImplementation(() => ahora);
+    global.fetch = jest.fn(async (url) => {
+      if (caida) throw new Error("fetch failed");
+      if (url.endsWith("/api/empresas-tablet")) return { ok: true, json: async () => lista };
+      return { ok: true, headers: new Headers({ "content-type": "image/png" }), arrayBuffer: async () => PNG };
+    });
+  });
+  afterEach(() => {
+    delete process.env.TABLET_CONFIG_FILE;
+    delete process.env.TABLET_PANTALLA_FILE;
+  });
+
+  test("descarga la de su empresa, solo si cambia, y la sigue enseñando sin red", async () => {
+    usarEmpresa("adalmo");
+    expect(await version()).toBe("1-100");
+    expect((await request("GET", "/api/pantalla-inicio/imagen")).body).toBe("imagen");
+    pasan(6);
+    await version();
+    expect(descargas()).toHaveLength(1);
+
+    pasan(6);
+    caida = true;
+    expect(await version()).toBe("1-100");
+
+    caida = false;
+    lista[0].version = 200;
+    pasan(6);
+    await version(); // responde con la copia y la actualiza por detrás
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await version()).toBe("1-200");
+  });
+
+  test("reconoce el nombre abreviado; sin imagen, la de la app", async () => {
+    usarEmpresa("dra");
+    expect(await version()).toBe(null);
+    expect((await request("GET", "/api/pantalla-inicio/imagen")).status).toBe(404);
+    lista[1].version = 5;
+    usarEmpresa("DRA BALEAR");
+    expect(await version()).toBe("3-5");
+  });
+
+  test("al cambiar de empresa no enseña la de la anterior", async () => {
+    usarEmpresa("ADALMO");
+    expect(await version()).toBe("1-100");
+    caida = true;
+    usarEmpresa("FERRIMET");
+    expect(await version()).toBe(null);
+  });
 });
 
 // ─── POST /api/validate ───

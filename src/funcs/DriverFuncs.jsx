@@ -10,6 +10,7 @@ export async function processVehicleTrip({userData, selectedVehicle, kmsSubmit, 
 
   try {
       const response = await axios.post(`http://${URL}:3000/procesarRegistrosVehiculos`, { 
+        id_user: userData.data.id_user,
         usuario: userData.data.nombre,
         inicio_viaje: userData.data.inicio_viaje,
         fin_viaje: userData.data.fin_viaje,
