@@ -1,7 +1,7 @@
 {
   "name": "fichaflex-tablets-react",
   "private": true,
-  "version": "2.5.2",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
     "dev": "concurrently \"npm run start-api\" \"vite\" \"wait-on http://localhost:5173 && electron --no-sandbox .\"",

@@ -1,0 +1,39 @@
+# Lo que entra en pre-prod o main llega esa noche a las tablets: aquí se comprueba antes.
+name: CI
+
+on:
+  pull_request:
+    branches: [main, pre-prod]
+  push:
+    branches: [main, pre-prod]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  comprobar:
+    # Windows, como las tablets
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Sintaxis de setup.ps1 (PowerShell 5.1, el de las tablets)
+        shell: powershell
+        run: |
+          $errores = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\setup.ps1", [ref]$null, [ref]$errores)
+          if ($errores) { $errores | ForEach-Object { Write-Host $_ }; exit 1 }
+      # Informativo: hay errores antiguos por limpiar
+      - run: npm run lint
+        continue-on-error: true

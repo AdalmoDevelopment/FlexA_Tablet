@@ -109,6 +109,10 @@ desktop.ini
 # 🚀 Packaging temporal (si haces releases)
 # ──────────────────────────────
 *.zip
+commit-fallido.txt
+tablet-config.json*
+tablet-pin.json
+tablet-pantalla.json*
 *.tar
 *.tar.gz
 *.tgz

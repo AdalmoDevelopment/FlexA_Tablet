@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import screenAdalmo from '../assets/screen_adalmo.png';
-import screenFerrimet from '../assets/screen_ferrimet.png';
-import screenDRA from '../assets/screen_dra.png';
+import LogoFlexa from "../components/LogoFlexa";
+import PantallaInicio from "../components/PantallaInicio";
 import version from '../../package.json';
 import NetworkStatus from "../components/NetworkStatus";
 import { showCustomToast } from "../components/CustomToast";
 import ClipLoader from "react-spinners/ClipLoader";
 import { useNetwork } from "../context/NetworkContext";  
 import { useOfflineStore } from "../context/OfflineStoreContext";
+import config from "../context/ConfigEnv";
+import ConfigModal from "../components/ConfigModal";
+
+// Acceso oculto al panel de configuración: pulsar varias veces seguidas la etiqueta de versión
+const TOQUES_CONFIG = 5;
+const MAX_ENTRE_TOQUES_MS = 1000;
 
 const MainPage = ({ onValidCard, setUserData }) => {
 
@@ -20,29 +25,20 @@ const MainPage = ({ onValidCard, setUserData }) => {
   const [cardBuffer, setCardBuffer] = useState("");
   const [loading, setLoading] = useState(false);
   const [tries, setTries] = useState(0);
+  const [configAbierta, setConfigAbierta] = useState(false);
+  const toques = useRef({ n: 0, ultimo: 0 });
 
-  const config = {
-	empresa: import.meta.env.VITE_EMPRESA_GLOBAL  || window.env?.VITE_EMPRESA_GLOBAL || 'DEFAULT',
-	delegacion: import.meta.env.VITE_DELEGACION_GLOBAL  || window.env?.VITE_DELEGACION_GLOBAL || 'DEFAULT',
-	backgroundColor: import.meta.env.VITE_BACKGROUND_COLOR  || window.env?.VITE_BACKGROUND_COLOR || 'DEFAULT',
-	backgroundColorOptions: import.meta.env.VITE_BACKGROUND_COLOR_OPTIONS  || window.env?.VITE_BACKGROUND_COLOR_OPTIONS || 'DEFAULT',
-	textColor: import.meta.env.VITE_TEXT_COLOR  || window.env?.VITE_TEXT_COLOR || 'DEFAULT',
-	textColorVersion: import.meta.env.VITE_TEXT_COLOR_VERSION  || window.env?.VITE_TEXT_COLOR_VERSION || 'DEFAULT',
-	textColorDatetime: import.meta.env.VITE_TEXT_COLOR_DATETIME  || window.env?.VITE_TEXT_COLOR_DATETIME || 'DEFAULT',
-	versionPrefix: import.meta.env.VITE_TAG_VERSION_PREFIX  || window.env?.VITE_TAG_VERSION_PREFIX || 'DEFAULT',
-	versionSuffix: import.meta.env.VITE_TAG_VERSION_SUFFIX  || window.env?.VITE_TAG_VERSION_SUFFIX || 'DEFAULT',
-	url: import.meta.env.VITE_HOST_GLOBAL  || window.env?.VITE_HOST_GLOBAL || 'DEFAULT',
-	textColorTime: import.meta.env.VITE_TEXT_COLOR_TIME,
-
+  const contarToque = () => {
+	const ahora = Date.now();
+	const n = ahora - toques.current.ultimo <= MAX_ENTRE_TOQUES_MS ? toques.current.n + 1 : 1;
+	toques.current = { n: n >= TOQUES_CONFIG ? 0 : n, ultimo: ahora };
+	if (n >= TOQUES_CONFIG) setConfigAbierta(true);
   };
 
-	const backgroundByCompany = {
-		adalmo: screenAdalmo,
-		ferrimet: screenFerrimet,
-		dra: screenDRA
-	};
   
   useEffect(() => {
+	// Con el panel abierto no se roba el foco: cerraría sus desplegables
+	if (configAbierta) return;
 	// Siempre enfocar el input al montar
 	inputRef.current?.focus();
 
@@ -53,7 +49,7 @@ const MainPage = ({ onValidCard, setUserData }) => {
 	}, 1000); // mantiene el foco cada 1s
 
 	return () => clearInterval(focusInterval);
-  }, []);
+  }, [configAbierta]);
 
 const handleKeyDown = async (e) => {
   setLoading(true);
@@ -211,14 +207,19 @@ useEffect(() => {
 	margin: 0,
 	padding: 0,
 	}}>
+	  {/* Logotipo abajo en medio; mientras se valida la tarjeta, el indicador de carga */}
 	  <div style={{
 		position: 'absolute',
-		top: '90%',
-		left: '48%',
-		fontSize: 26,
-		color: config.textColorVersion,
-		opacity: 0.7
-	  }}>{loading && <ClipLoader color="gray" size={100} />}</div> 
+		bottom: 24,
+		left: 0,
+		right: 0,
+		display: 'flex',
+		justifyContent: 'center',
+		pointerEvents: 'none',
+		opacity: 0.8
+	  }}>
+		{loading ? <ClipLoader color="gray" size={60} opacity={0.8} /> : <LogoFlexa />}
+	  </div>
 
 	  {/* Fecha top-left */}
 	  <div style={{
@@ -227,7 +228,7 @@ useEffect(() => {
 		left: 30,
 		fontSize: 60,
 		fontWeight: 'bold',
-		color: config.textColorDatetime,
+		color: config.textColor,
 		opacity: 0.8
 	  }}>
 		{fecha} {/* <p style={{fontSize: 10}}>{JSON.stringify(window.sqlite.logsDB?.getPendingLogs())}</p> */}
@@ -239,7 +240,7 @@ useEffect(() => {
 		right: 30,
 		fontSize: 60,
 		fontWeight: 'bold',
-		color: config.textColorTime,
+		color: config.textColor,
 		opacity: 0.8
 	  }}>
 		{hora}
@@ -251,21 +252,17 @@ useEffect(() => {
 		alignItems: 'center',
 		justifyContent: 'center',
 	  }}>
-		<img
-		src={backgroundByCompany[config.empresa]}
-		alt="Logo"
-		style={{ width: '70%', height: 'auto' }}
-		/>
-		
+		<PantallaInicio />
 	  </div>
 	  {/* <div>{JSON.stringify(offlineUsers)}</div> */}
 	  {/* Esquina inferior derecha */}
-	  <div style={{
+	  <div onClick={contarToque} style={{
 		position: 'absolute',
-		right: 24,
-		bottom: 18,
+		right: 4,
+		bottom: -2,
+		padding: 20, // zona de toque más amplia, sin mover el texto
 		fontSize: 26,
-		color: config.textColorVersion,
+		color: config.textColor,
 		opacity: 0.8
 	  }}>
 		{config.versionPrefix}{' '}v{version.version}{config.versionSuffix}
@@ -277,7 +274,7 @@ useEffect(() => {
 		left: 30,
 		fontSize: 60,
 		fontWeight: 'bold',
-		color: 'white',
+		color: config.textColor,
 		opacity: 0.5,
 		display: 'flex',
 		alignItems: 'center',
@@ -299,6 +296,7 @@ useEffect(() => {
 			}}
 			autoFocus
 		/>
+		{configAbierta && <ConfigModal onClose={() => setConfigAbierta(false)} />}
 	  
 	</div>
 	
