@@ -303,6 +303,23 @@ describe("con clave de FlexA", () => {
     expect(guardado().flexaClave).toBe(CLAVE);
   });
 
+  test("sin copia del PIN dice por qué no se puede comprobar, no que falte", async () => {
+    fs.rmSync(process.env.TABLET_PIN_FILE);
+    flexa(401, { error: "Clave de tablet no válida o tablet desactivada" });
+    const rechazada = await acceso("4321");
+    expect(rechazada.status).toBe(502);
+    expect(rechazada.body.error).toMatch(/no reconoce la clave/);
+    flexaCaida();
+    const caida = await acceso("4321");
+    expect(caida.status).toBe(502);
+    expect(caida.body.error).toMatch(/sin conexión/);
+  });
+
+  test("si FlexA deja de aceptar la clave, el panel se abre con el último PIN conocido", async () => {
+    flexa(401, { error: "Clave de tablet no válida o tablet desactivada" });
+    expect((await acceso("4321")).status).toBe(200);
+  });
+
   test("el PIN y la delegación del panel vienen de FlexA; sin conexión vale el último PIN", async () => {
     const config_pin_hash = `scrypt$ab$${crypto.scryptSync("9876", "ab", 32).toString("hex")}`;
     flexa(200, { delegacion: "Test", config_pin_hash });

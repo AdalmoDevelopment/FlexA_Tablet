@@ -11,7 +11,7 @@ const { version } = require('../package.json');
 import { aplicarCambios, claveFlexa, guardarConfig, leerConfig, sinClave, urlFlexa } from './tabletConfig.js';
 import { conFlexa, pedirFlexa, porFlexa, probarFlexa } from './flexa.js';
 import { empresasFlexa, imagenPantalla, versionPantalla } from './pantallaInicio.js';
-import { comprobarPin } from './tabletPin.js';
+import { comprobarPin, recordarPin } from './tabletPin.js';
 
 const app = express();
 const PORT = 3000;
@@ -59,7 +59,8 @@ const isTest = process.env.NODE_ENV === 'test';
 // Latido a través de FlexA. Devuelve { id, delegacion, config_pin_hash }
 const latidoFlexa = async () => {
   const { status, body } = await pedirFlexa('POST', 'latido', { version, ip: ipLocal() });
-  if (status !== 200) throw new Error(body?.error || `FlexA ha respondido ${status}`);
+  if (status !== 200) throw Object.assign(new Error(body?.error || `FlexA ha respondido ${status}`), { status });
+  recordarPin(body.config_pin_hash || null);
   return body;
 };
 
@@ -214,7 +215,16 @@ const requierePin = async (req, res, next) => {
   if (Date.now() < pinBloqueadoHasta) {
     return res.status(429).json({ error: `Demasiados intentos. Espera ${Math.ceil((pinBloqueadoHasta - Date.now()) / 60000)} min` });
   }
-  const resultado = await comprobarPin(hashPin, req.body?.pin);
+  let resultado;
+  try {
+    resultado = await comprobarPin(hashPin, req.body?.pin);
+  } catch (error) {
+    return res.status(502).json({
+      error: error.status === 401
+        ? 'FlexA no reconoce la clave de esta tablet: descarga otro asistente en Config > Tablets y ejecútalo aquí'
+        : 'No se puede comprobar el PIN: sin conexión con FlexA',
+    });
+  }
   if (resultado === 'sin-pin') {
     return res.status(503).json({ error: 'Esta tablet no tiene PIN: asígnalo en FlexA, Config > Tablets' });
   }
