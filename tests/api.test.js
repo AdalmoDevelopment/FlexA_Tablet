@@ -11,6 +11,7 @@ import os from "os";
 import path from "path";
 import mysql from "mysql2/promise";
 import app from "../api/index.js";
+import { esInstalacion } from "../api/desinstalar.js";
 
 // Sin esto se cargaría el .env real de la máquina
 jest.mock("dotenv", () => ({ config: jest.fn() }));
@@ -301,6 +302,15 @@ describe("con clave de FlexA", () => {
     flexa(200, { config_pin_hash: hash("4321") });
     expect(await guardar({ textColor: "#000000" })).toEqual({ status: 200, body: { textColor: "#000000" } });
     expect(guardado().flexaClave).toBe(CLAVE);
+  });
+
+  test("desinstalar pide el PIN y se niega fuera de una carpeta de instalación", async () => {
+    flexa(200, { config_pin_hash: hash("4321") });
+    expect((await request("POST", "/api/desinstalar", { pin: "0000" })).status).toBe(403);
+    flexa(200, { config_pin_hash: hash("4321") });
+    expect((await request("POST", "/api/desinstalar", { pin: "4321" })).status).toBe(409);
+    expect(["C:\\FlexA_Tablet", "C:\\FichaFlex_Tablet_React"].every((c) => esInstalacion(c))).toBe(true);
+    expect(["C:\\", "C:\\FlexA_Tablet\\api", "C:\\Users\\x\\fichaflex-tablets-react", "C:\\x\\FlexA_Tablet"].some((c) => esInstalacion(c))).toBe(false);
   });
 
   test("sin copia del PIN dice por qué no se puede comprobar, no que falte", async () => {

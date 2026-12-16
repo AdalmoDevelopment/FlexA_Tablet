@@ -12,6 +12,7 @@ import { aplicarCambios, claveFlexa, guardarConfig, leerConfig, sinClave, urlFle
 import { conFlexa, pedirFlexa, porFlexa, probarFlexa } from './flexa.js';
 import { empresasFlexa, imagenPantalla, versionPantalla } from './pantallaInicio.js';
 import { comprobarPin, recordarPin } from './tabletPin.js';
+import { desinstalar, esInstalacion } from './desinstalar.js';
 
 const app = express();
 const PORT = 3000;
@@ -291,6 +292,18 @@ app.put('/api/config', soloLocal, requierePin, async (req, res) => {
   } catch (error) {
     console.error('Error guardando la configuración:', error);
     res.status(500).json({ error: 'No se pudo guardar la configuración' });
+  }
+});
+
+// Contesta cuando Windows da o deniega el permiso; después la propia desinstalación cierra la app
+app.post('/api/desinstalar', soloLocal, requierePin, async (req, res) => {
+  if (!esInstalacion()) return res.status(409).json({ error: 'Esta copia no está instalada con el asistente: bórrala a mano' });
+  try {
+    if (!(await desinstalar())) return res.status(403).json({ error: 'Windows no ha dado permiso de administrador: no se ha desinstalado nada' });
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Error lanzando la desinstalación:', error);
+    res.status(500).json({ error: 'No se pudo iniciar la desinstalación' });
   }
 });
 

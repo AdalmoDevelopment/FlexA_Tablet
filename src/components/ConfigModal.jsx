@@ -49,6 +49,7 @@ export default function ConfigModal({ onClose }) {
   const [inicial, setInicial] = useState(valoresActuales);
   const [valores, setValores] = useState(inicial);
   const [guardando, setGuardando] = useState(false);
+  const [desinstalacion, setDesinstalacion] = useState(null); // null | 'confirmar' | 'en-marcha'
   const [flexa, setFlexa] = useState({ conFlexa: false }); // lo que dice la API al entrar
 
   // Si alguien lo deja abierto, la tablet tiene que volver a admitir fichajes
@@ -118,6 +119,17 @@ export default function ConfigModal({ onClose }) {
     }
   };
 
+  const desinstalar = async () => {
+    setDesinstalacion('en-marcha');
+    try {
+      await axios.post(`http://${config.url}:3000/api/desinstalar`, { pin });
+      // Si todo va bien la app se cierra sola en unos segundos
+    } catch (err) {
+      showCustomToast({ type: 'error', message: err.response?.data?.error || 'No se pudo desinstalar' });
+      setDesinstalacion(null);
+    }
+  };
+
   return (
     <Modal
       isOpen
@@ -146,6 +158,28 @@ export default function ConfigModal({ onClose }) {
           >
             Entrar
           </button>
+        </div>
+      ) : desinstalacion ? (
+        <div style={{ color: '#4b3a55', fontSize: '1.3rem', maxWidth: 760, margin: '0 auto' }}>
+          <p style={{ fontSize: '1.6rem', fontWeight: 700, marginBottom: 16 }}>¿Desinstalar FlexA de esta tablet?</p>
+          <p style={{ marginBottom: 12 }}>
+            Se borran la app, su configuración, los accesos directos y la actualización diaria. <strong>Aquí no se podrá fichar</strong> hasta
+            volver a instalarla con un asistente nuevo de FlexA. Los fichajes ya hechos no se pierden.
+          </p>
+          <p>Windows pedirá permiso de administrador.</p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 28 }}>
+            <button type="button" disabled={desinstalacion === 'en-marcha'} onClick={() => setDesinstalacion(null)} style={{ ...boton, backgroundColor: '#8a8a8a' }}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={desinstalacion === 'en-marcha'}
+              onClick={desinstalar}
+              style={{ ...boton, backgroundColor: desinstalacion === 'en-marcha' ? 'gray' : '#b3261e' }}
+            >
+              {desinstalacion === 'en-marcha' ? 'Desinstalando…' : 'Desinstalar'}
+            </button>
+          </div>
         </div>
       ) : (
       <>
@@ -221,6 +255,14 @@ export default function ConfigModal({ onClose }) {
           {guardando ? 'Guardando…' : 'Guardar'}
         </button>
       </div>
+      <button
+        type="button"
+        disabled={guardando}
+        onClick={() => setDesinstalacion('confirmar')}
+        style={{ marginTop: 20, color: '#b3261e', fontSize: '1.1rem', textDecoration: 'underline' }}
+      >
+        Desinstalar FlexA de esta tablet
+      </button>
       </>
       )}
     </Modal>
