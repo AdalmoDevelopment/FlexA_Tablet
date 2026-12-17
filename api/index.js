@@ -13,6 +13,7 @@ import { conFlexa, pedirFlexa, porFlexa, probarFlexa } from './flexa.js';
 import { empresasFlexa, imagenPantalla, versionPantalla } from './pantallaInicio.js';
 import { comprobarPin, recordarPin } from './tabletPin.js';
 import { desinstalar, esInstalacion } from './desinstalar.js';
+import { AVISOS_SQL, avisosVigentes, ponerAvisos } from './avisos.js';
 
 const app = express();
 const PORT = 3000;
@@ -62,10 +63,12 @@ const latidoFlexa = async () => {
   const { status, body } = await pedirFlexa('POST', 'latido', { version, ip: ipLocal() });
   if (status !== 200) throw Object.assign(new Error(body?.error || `FlexA ha respondido ${status}`), { status });
   recordarPin(body.config_pin_hash || null);
+  ponerAvisos(body.avisos);
   return body;
 };
 
-if (!isTest) setInterval(async () => {
+// Cada minuto y nada más arrancar, para que los avisos salgan sin esperar
+const latir = async () => {
   if (keepAliveRunning) return;
   keepAliveRunning = true;
 
@@ -124,7 +127,15 @@ if (!isTest) setInterval(async () => {
         tabletId = insertResult.insertId;
       }
 
-      // 4. Cerrar un log abierto si existiera
+      // 4. Avisos para la pantalla. Sin la tabla (migración de FlexA sin aplicar), ninguno
+      try {
+        const [filas] = await conn.query(AVISOS_SQL, [tabletId]);
+        ponerAvisos(filas);
+      } catch (error) {
+        if (error.code !== 'ER_NO_SUCH_TABLE') console.error('Error leyendo los avisos:', error.message);
+      }
+
+      // 5. Cerrar un log abierto si existiera
       await conn.query(
         `UPDATE tablets_logs
           SET time_fixed = NOW()
@@ -161,7 +172,11 @@ if (!isTest) setInterval(async () => {
   } finally {
     keepAliveRunning = false;
   }
-}, 60000);
+};
+if (!isTest) {
+  setInterval(latir, 60000);
+  latir();
+}
 
 // Dispara un evento en el notificationService de FlexA. Destinatarios, plantilla y
 // remitente los decide la regla de ese event_type en Config → Notificaciones.
@@ -243,6 +258,11 @@ const requierePin = async (req, res, next) => {
 
 app.get('/api/config', soloLocal, (req, res) => {
   res.json(sinClave(leerConfig()));
+});
+
+// Avisos puestos en FlexA para la pantalla de inicio (ver avisos.js)
+app.get('/api/avisos', (req, res) => {
+  res.json({ avisos: avisosVigentes() });
 });
 
 // Imagen de la pantalla de inicio subida en FlexA. version null = la que lleva la app

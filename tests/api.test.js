@@ -12,6 +12,7 @@ import path from "path";
 import mysql from "mysql2/promise";
 import app from "../api/index.js";
 import { esInstalacion } from "../api/desinstalar.js";
+import { avisosVigentes, ponerAvisos } from "../api/avisos.js";
 
 // Sin esto se cargaría el .env real de la máquina
 jest.mock("dotenv", () => ({ config: jest.fn() }));
@@ -313,6 +314,15 @@ describe("con clave de FlexA", () => {
     expect(["C:\\", "C:\\FlexA_Tablet\\api", "C:\\Users\\x\\fichaflex-tablets-react", "C:\\x\\FlexA_Tablet"].some((c) => esInstalacion(c))).toBe(false);
   });
 
+  test("los avisos llegan con el latido y se sustituyen enteros", async () => {
+    flexa(200, { config_pin_hash: hash("4321"), avisos: [{ id: 4, texto: "Corte de luz a las 15:00", quedan_seg: 3600 }, { id: 5, texto: "Sin fin", quedan_seg: null }] });
+    await acceso("4321");
+    expect((await request("GET", "/api/avisos")).body).toEqual({ avisos: [{ id: 4, texto: "Corte de luz a las 15:00" }, { id: 5, texto: "Sin fin" }] });
+    flexa(200, { config_pin_hash: hash("4321"), avisos: [] });
+    await acceso("4321");
+    expect((await request("GET", "/api/avisos")).body).toEqual({ avisos: [] });
+  });
+
   test("sin copia del PIN dice por qué no se puede comprobar, no que falte", async () => {
     fs.rmSync(process.env.TABLET_PIN_FILE);
     flexa(401, { error: "Clave de tablet no válida o tablet desactivada" });
@@ -368,6 +378,23 @@ describe("con clave de FlexA", () => {
 });
 
 // ─── Imagen de inicio ───
+
+describe("avisos.js", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test("caducan con el reloj de la tablet y sin respuesta de FlexA se quedan los que había", () => {
+    const ahora = 1_000_000;
+    jest.spyOn(Date, "now").mockReturnValue(ahora);
+    ponerAvisos([{ id: 1, texto: "Una hora", quedan_seg: 3600 }, { id: 2, texto: "Siempre", quedan_seg: null }, { id: 3, texto: "  " }, null, { id: 4 }]);
+    expect(avisosVigentes().map((a) => a.id)).toEqual([1, 2]);
+    ponerAvisos(undefined);
+    expect(avisosVigentes().map((a) => a.id)).toEqual([1, 2]);
+    Date.now.mockReturnValue(ahora + 3600 * 1000 + 1);
+    expect(avisosVigentes().map((a) => a.id)).toEqual([2]);
+    ponerAvisos([]);
+    expect(avisosVigentes()).toEqual([]);
+  });
+});
 
 describe("/api/pantalla-inicio", () => {
   const PNG = Buffer.from("imagen");
