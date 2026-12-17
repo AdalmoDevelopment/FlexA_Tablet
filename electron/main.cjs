@@ -25,6 +25,7 @@ function createWindow() {
     fullscreen: true,
     frame: false,
     kiosk: true,
+    icon: path.join(__dirname, '..', 'src', 'assets', 'favicon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

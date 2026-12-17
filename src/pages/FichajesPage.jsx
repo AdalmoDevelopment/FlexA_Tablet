@@ -1,24 +1,6 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
-import entradaImgAdalmo from '../assets/adalmo_ul.png';
-import salidaImgAdalmo  from '../assets/adalmo_ur.png';
-import inicioComidaImgAdalmo  from '../assets/adalmo_dl.png';
-import finalComidaImgAdalmo  from '../assets/adalmo_dr.png';
-
-import entradaImgFerrimet from '../assets/ferrimet_ul.png';
-import salidaImgFerrimet  from '../assets/ferrimet_ur.png';
-import inicioComidaImgFerrimet  from '../assets/ferrimet_dl.png';
-import finalComidaImgFerrimet  from '../assets/ferrimet_dr.png';
-
-import entradaImgDRA from '../assets/dra_ul.png';
-import salidaImgDRA  from '../assets/dra_ur.png';
-import inicioComidaImgDRA  from '../assets/dra_dl.png';
-import finalComidaImgDRA from '../assets/dra_dr.png';
-
-import pauseImg from '../assets/screen_pausa_jornada.png';
-import restartImg from '../assets/screen_reinicio_jornada.png';
-import salirImg from '../assets/screen_salir.png';
-import pauseHolder from '../assets/pause_holder.png';
+import BotonFichaje from '../components/BotonFichaje';
 import { showCustomToast } from "../components/CustomToast";
 import version from '../../package.json';
 import soundalert from '../assets/audio/soundalert.wav'
@@ -43,29 +25,6 @@ const FichajesPage = ({ onValidCard, userData}) => {
         breakState: "available"(se puede fichar comida) | "processing"(obliga a acabarla) | "disabled"(ya no deja hacerla pues ya está hecha), 
         pauseState: "available"(se puede empezar pausa) | "processing"(obliga a acabarla) ,
     `}
-
-    const buttonBackgroundByCompany = {
-        entradaImg : {
-            adalmo: entradaImgAdalmo,
-            ferrimet: entradaImgFerrimet,
-            dra: entradaImgDRA
-        },
-        salidaImg : {
-            adalmo: salidaImgAdalmo,
-            ferrimet: salidaImgFerrimet,
-            dra: salidaImgDRA
-        },
-        inicioComidaImg : {
-            adalmo: inicioComidaImgAdalmo,
-            ferrimet: inicioComidaImgFerrimet,
-            dra: inicioComidaImgDRA
-        },
-        finalComidaImg : {
-            adalmo: finalComidaImgAdalmo,
-            ferrimet: finalComidaImgFerrimet,
-            dra: finalComidaImgDRA
-        }
-    };
 
     const [vehicleModalOpen, setVehicleModalOpen] = useState(false);
     const [advanceModalOpen, setAdvanceModalOpen] = useState(false);
@@ -136,6 +95,8 @@ const FichajesPage = ({ onValidCard, userData}) => {
         userData.data.pause !== '00:00:00' && userData.data.restart === '00:00:00' ?
         'processing' :
         'available';
+    // Con una comida o una pausa en curso solo se puede terminar esa
+    const enCurso = breakState === 'processing' || pauseState === 'processing';
     const tripState =
         userData.data.chofer !== 'yes' ? '' :
         userData.data.inicio_viaje !== '00:00:00' && userData.data.fin_viaje === '00:00:00' ?
@@ -181,112 +142,38 @@ const FichajesPage = ({ onValidCard, userData}) => {
             }}>
                 {/* Primera fila */}
                 <div style={{ display: 'flex', gap: 60 }}>
-                    {/* Entrada Jornada */}
-                    <div
+                    <BotonFichaje
+                        tipo="entrada"
                         onClick={() => handlePressButton('in', userData, onValidCard)}
-                        className="pressed-effect"
-                        style={{
-                            backgroundImage: `linear-gradient${breakState !== 'processing' && pauseState !== 'processing' && isStartOfWorkday ? '(rgba(0,0,0,0.4), rgba(0,0,0,0.3))' : '(rgba(255,255,255,0.0), rgba(0,0,0,0.2))'}, url(${breakState === 'processing' || pauseState === 'processing' ? pauseHolder : buttonBackgroundByCompany.entradaImg[config.empresa]})`,
-                            backgroundRepeat: 'no-repeat',
-                            backgroundSize: 'cover',
-                            backgroundPosition: 'center center',
-                            borderRadius: 18,
-                            width: '70vh',
-                            height: '30vh',
-                            display: 'flex',
-                            alignItems: 'end',
-                            justifyContent: 'center',
-                            textAlign: 'center',
-                            boxShadow: '0 4px 16px #0002',
-                            pointerEvents: (breakState === 'processing' || pauseState === 'processing') ? 'none' : 'auto',
-                        }}
-                    >
-                        {breakState !== 'processing' && pauseState !== 'processing' && userData.data.in_time !== '00:00:00' &&
-                            <span style={{ color: '#fff', fontWeight: 700, fontSize: 30, opacity: '20%'}}>
-                                {userData.data.in_time}
-                            </span>
-                        }
-
-                    </div>
-                    {/* Salida Jornada */}
-                    <div
+                        bloqueado={enCurso}
+                        apagado={isStartOfWorkday}
+                        hora={userData.data.in_time}
+                    />
+                    <BotonFichaje
+                        tipo="salida"
                         onClick={() => handlePressButton('out', userData, onValidCard)}
-                        className="pressed-effect"
-                        style={{
-                            backgroundImage: `linear-gradient(rgba(255,255,255,0.0), rgba(0,0,0,0.2)), url(${(breakState === 'processing' || pauseState === 'processing') ? pauseHolder : buttonBackgroundByCompany.salidaImg[config.empresa]})`,
-                            backgroundRepeat: 'no-repeat',
-                            backgroundSize: 'cover',
-                            backgroundPosition: 'center center',
-                            borderRadius: 18,
-                            width: '70vh',
-                            height: '30vh',
-                            display: 'flex',
-                            alignItems: 'end',
-                            justifyContent: 'center',
-                            textAlign: 'center',
-                            boxShadow: '0 4px 16px #0002',
-                            pointerEvents: (breakState === 'processing' || pauseState === 'processing') ? 'none' : 'auto'
-                    }}>
-                        {breakState !== 'processing' && pauseState !== 'processing' && userData.data.out_time !== '00:00:00' &&
-                            <span style={{ color: '#fff', fontWeight: 700, fontSize: 30, opacity: '20%'}}>
-                                {userData.data.out_time}
-                            </span>
-                        }
-
-                    </div>
+                        bloqueado={enCurso}
+                        hora={userData.data.out_time}
+                    />
                 </div>
                 {/* Segunda fila */}
                 <div style={{ display: 'flex', gap: 60 }}>
-                    {/* Inicio Comida */}
-                    <div
+                    <BotonFichaje
+                        tipo="inicioComida"
                         onClick={() => handlePressButton('pause', userData, onValidCard)}
-                        className="pressed-effect"
-                        style={{
-                            backgroundImage: `linear-gradient${pauseState !== 'processing' && breakState === 'disabled' ? '(rgba(0,0,0,0.5), rgba(0,0,0,0.5))' : '(rgba(255,255,255,0.0), rgba(0,0,0,0.2))'}, url(${breakState === 'processing' || pauseState === 'processing' ? pauseHolder : buttonBackgroundByCompany.inicioComidaImg[config.empresa]})`,
-                            backgroundRepeat: 'no-repeat',
-                            backgroundSize: 'cover',
-                            backgroundPosition: 'center center',
-                            borderRadius: 18,
-                            width: '70vh',
-                            height: '30vh',
-                            display: 'flex',
-                            alignItems: 'end',
-                            justifyContent: 'center',
-                            textAlign: 'center',
-                            boxShadow: '0 4px 16px #0002',
-                            pointerEvents: (breakState === 'disabled' || breakState === 'processing' || pauseState === 'processing') ? 'none' : 'auto'
-                    }}>
-                        {breakState !== 'processing' && pauseState !== 'processing' && userData.data.pause_time !== '00:00:00' &&
-                            <span style={{ color: '#fff', fontWeight: 700, fontSize: 30, opacity: '20%'}}>
-                                {userData.data.pause_time}
-                            </span>
-                        }
-                    </div>
-                    {/* Final Comida */}
-                    <div
-                        className="pressed-effect"
+                        bloqueado={enCurso}
+                        apagado={breakState === 'disabled'}
+                        desactivado={breakState === 'disabled'}
+                        hora={userData.data.pause_time}
+                    />
+                    <BotonFichaje
+                        tipo="finalComida"
                         onClick={() => handlePressButton('restart', userData, onValidCard)}
-                        style={{
-                            backgroundImage: `linear-gradient${pauseState !== 'processing' && breakState === 'disabled' ? '(rgba(0,0,0,0.5), rgba(0,0,0,0.5))' : '(rgba(255,255,255,0.0), rgba(0,0,0,0.2))'}, url(${pauseState === 'processing' ? pauseHolder : buttonBackgroundByCompany.finalComidaImg[config.empresa]})`,
-                            backgroundRepeat: 'no-repeat',
-                            backgroundSize: 'cover',
-                            backgroundPosition: 'center center',
-                            borderRadius: 18,
-                            width: '70vh',
-                            height: '30vh',
-                            display: 'flex',
-                            alignItems: 'end',
-                            justifyContent: 'center',
-                            textAlign: 'center',
-                            boxShadow: '0 4px 16px #0002',
-                            pointerEvents: (breakState === 'disabled' || pauseState === 'processing') ? 'none' : 'auto'
-                    }}>
-                        {breakState !== 'processing' && pauseState !== 'processing' && userData.data.restart_time !== '00:00:00' &&
-                            <span style={{ color: '#fff', fontWeight: 700, fontSize: 30, opacity: '20%'}}>
-                                {userData.data.restart_time}
-                            </span>
-                        }
-                    </div>
+                        bloqueado={pauseState === 'processing'}
+                        apagado={breakState === 'disabled'}
+                        desactivado={breakState === 'disabled'}
+                        hora={userData.data.restart_time}
+                    />
                 </div>
             </div>
             {/* <div>{JSON.stringify(offlineUsers)}</div>
@@ -301,46 +188,26 @@ const FichajesPage = ({ onValidCard, userData}) => {
                 width: '100%',
                 marginTop: 20,
             }}>
-                {/* Iniciar Pausa */}
-                <div
+                <BotonFichaje
+                    tipo={pauseState === 'processing' ? 'finalizarPausa' : 'iniciarPausa'}
                     onClick={() => handlePressButton('pause_restart', userData, onValidCard)}
-                    className="pressed-effect"
-                    style={{
-                        backgroundImage: `linear-gradient(rgba(255,255,255,0.0), rgba(0,0,0,0.2)), url(${ breakState === 'processing'? pauseHolder  : pauseState === 'available' ? pauseImg : restartImg})`,
-                        backgroundRepeat: 'no-repeat',
-                        backgroundSize: 'cover',
-                        backgroundPosition: 'center center',
-                        borderRadius: 18,
-                        width: '45vh',
-                        height: '17vh',
-                        display: 'flex',
-                        alignItems: 'end',
-                        justifyContent: 'center',
-                        textAlign: 'center',
-                        boxShadow: '0 4px 16px #0002',
-                        pointerEvents: breakState === 'processing' ? 'none' : 'auto',
-                        color: 'white',
-                        fontWeight: 700,
-                        fontSize: 43,
-                        
-                }}>
-                    <span style={{opacity: '80%', marginLeft : 160, marginBottom: 0
-                    }}> {pauseState === 'processing' ? useRealTimePause(userData.data.pause) : ''}</span>
-                    
-                </div>
+                    bloqueado={breakState === 'processing'}
+                    contador={pauseState === 'processing' ? useRealTimePause(userData.data.pause) : ''}
+                />
                 {/* <div>
                     <h2 style={{
                         fontWeight: 700,
                         fontSize: 35,
                         textAlign: 'center',
                         paddingBottom: 20,
-                        color: config.textColorVersion,
+                        color: config.textColor,
                         opacity: 0.7,
                     }}> 
-                        {config.versionPrefix}{' '}v{version.version}{config.versionSuffix}
+                        v{version.version}
                         
                     </h2>
                 </div> */}
+                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-evenly' }}>
                 {userData.data.chofer === 'yes' &&
                     <div
                         onClick={() => setVehicleModalOpen(true)}
@@ -366,8 +233,7 @@ const FichajesPage = ({ onValidCard, userData}) => {
                         {tripState === 'processing' ? <Icon path={mdiTruckCheck} size={'85%'} /> : <Icon path={mdiTruckFast} size={'85%'} />}
                     </div>
                 }
-                {/* {config.tenantId} {config.clientId} {config.clientSecret} */}
-                {!config.tenantId || !config.clientId  || !config.clientSecret ? null :
+                {config.anticiposEnabled &&
                     <div
                         onClick={() => setAdvanceModalOpen(true)}
                         className="pressed-effect hover:siz"
@@ -392,28 +258,8 @@ const FichajesPage = ({ onValidCard, userData}) => {
                         <Icon className="pr-5" path={mdiCurrencyEur} size={'95%'} />
                     </div>                
                 }
-                {/* Salir */}
-                <div
-                    onClick={() => onValidCard(false)}
-                    className="pressed-effect"
-                    style={{
-                        backgroundImage: `linear-gradient(rgba(255,255,255,0.0), rgba(0,0,0,0.2)), url(${salirImg})`,
-                        backgroundRepeat: 'no-repeat',
-                        backgroundSize: 'cover',
-                        backgroundPosition: 'center center',
-                        borderRadius: 18,
-                        width: '45vh',
-                        height: '17vh',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        boxShadow: '0 4px 16px #0002',
-                        color: '#fff',
-                        fontWeight: 700,
-                        fontSize: 48,
-                        paddingLeft: 80
-                    }}>
                 </div>
+                <BotonFichaje tipo="salir" onClick={() => onValidCard(false)} />
             </div>
             <VehicleModal
                 isOpen={vehicleModalOpen}

@@ -1,4 +1,4 @@
-# FichaFlex Tablets
+# FlexA Tablets
 
 App de fichaje para las tablets de las delegaciones. Los empleados pasan su tarjeta NFC y fichan
 entrada, salida, comida, pausas, viajes con vehículo y peticiones de anticipo. Funciona en modo
@@ -9,7 +9,7 @@ kiosko (pantalla completa, sin marco, se reabre sola si se cierra).
 ```
 Tablet (Windows)
 └─ Electron (electron/main.cjs) ── ventana kiosko con el build de React (dist/)
-   ├─ API local Express :3000 (api/index.js) ── MySQL de FichaFlex (registros_new, pausas, ...)
+   ├─ API local Express :3000 (api/index.js) ── MySQL de FlexA (registros_new, pausas, ...)
    │                                         └─ FlexA /api/notifications/emit (avisos)
    └─ SQLite local (electron/local.db) ── modo offline, DESACTIVADO (ver abajo)
 ```
@@ -29,6 +29,25 @@ Tablet (Windows)
 
 ## Instalar una tablet nueva
 
+### Con el asistente de FlexA (recomendado)
+
+Requisitos: Windows 10/11 de 64 bits, sesión iniciada con una cuenta administradora y red hasta
+FlexA e internet. Git y Node.js se instalan solos si faltan.
+
+1. En FlexA, **Config > Tablets**, da de alta la tablet (*Nueva tablet*) o elige una existente y
+   descarga su asistente (un `.zip`).
+2. En la tablet, abre `Instalar FlexA Tablets.cmd` y acepta el permiso de administrador.
+
+El asistente descarga `setup.ps1` de la rama elegida y lo ejecuta con `-Config <json>`, sin
+preguntar nada. Lleva un código de un solo uso que caduca a las 24 h: la tablet lo canjea por su
+clave y la guarda en `tablet-config.json`. Si la instalación falla después de ese paso, se puede
+volver a abrir el mismo asistente. Si el código ya está gastado o caducado, descarga otro.
+
+En una tablet ya instalada sirve para pasarla a FlexA: conserva el `.env` y cambia la clave, la
+empresa, los colores y la rama.
+
+### A mano, con `setup.ps1`
+
 Requisitos en la tablet: **Git** y **Node.js** instalados, y acceso de red al servidor MySQL y a FlexA.
 
 1. Copia `setup.ps1` a la tablet y rellena `$notificationsApiKey` con la api key de la app
@@ -37,36 +56,33 @@ Requisitos en la tablet: **Git** y **Node.js** instalados, y acceso de red al se
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\setup.ps1
    ```
-3. El script te pedirá los datos del `.env` (backend, BD, credenciales de Microsoft y si es tablet
-   de test) y después:
-   - clona el repo en `C:\FichaFlex_Tablet_React` (rama `main`, o `pre-prod` si es de test),
-   - ejecuta `npm install`, compila y arranca la app,
-   - crea en el escritorio los accesos directos **Start_FichaFlex** y **Ver_Config_ENV**,
+3. El script te pedirá los datos del `.env` (backend, BD, si muestra el botón de anticipos y si es
+   tablet de test) y después:
+   - clona el repo en `C:\FlexA_Tablet` (rama `main`, o `pre-prod` si es de test),
+   - instala las dependencias, compila y arranca la app,
+   - crea en el escritorio los accesos directos **Start_FlexA** y **Ver_Config_ENV**,
    - crea el autoarranque al iniciar sesión (carpeta Startup),
-   - programa la tarea **FichaFlex_AutoStart_Diario** (01:00) que vuelve a ejecutar el setup,
+   - programa la tarea **FlexA_AutoStart_Diario** (00:00) que vuelve a ejecutar el setup,
    - abre el ping (ICMP) en el firewall para que FlexA pueda comprobar si la tablet está encendida.
 4. **Revisa el `.env`** (acceso directo *Ver_Config_ENV*). El setup escribe valores por defecto de
    Ses Veles Central que hay que adaptar a la delegación (ver [Variables de entorno](#variables-de-entorno)).
-   > ⚠️ El setup escribe `TENANT_ID`, `CLIENT_ID` y `CLIENT_SECRET`, pero la app lee
-   > `VITE_TENANT_ID`, `VITE_CLIENT_ID` y `VITE_CLIENT_SECRET`. Si la tablet debe mostrar el botón
-   > de anticipos, renómbralas con el prefijo `VITE_`.
 5. Tras cambiar el `.env`, recompila y reinicia (ver [Cambiar la configuración](#cambiar-la-configuración-de-una-tablet)).
 
 ## Variables de entorno
 
-Viven en `C:\FichaFlex_Tablet_React\.env` (no se versiona: sobrevive a las actualizaciones).
+Viven en `C:\FlexA_Tablet\.env` (no se versiona: sobrevive a las actualizaciones).
+Las tablets instaladas antes de la 3.1 siguen en `C:\FichaFlex_Tablet_React` y conservan el nombre `FichaFlex` en
+la tarea, los accesos directos y la regla del firewall.
 
 | Variable | Para qué sirve |
 | --- | --- |
 | `VITE_DELEGACION_GLOBAL` | Delegación de la tablet (`Can Valero`, `Manacor`, `Muro`, `Ses Veles Central`, `Son Castello`...). Se guarda en cada fichaje y identifica la tablet en la tabla `tablets`. |
-| `VITE_TAG_VERSION_PREFIX` / `_SUFFIX` | Etiqueta de versión en pantalla, p. ej. `SV v2.5.1aws`. |
 | `VITE_EMPRESA_GLOBAL` | Empresa (`adalmo`). |
-| `VITE_BACKGROUND_COLOR`, `VITE_BACKGROUND_COLOR_OPTIONS`, `VITE_TEXT_COLOR*` | Colores de la interfaz (Adalmo: `#7372a8`). |
-| `VITE_HOST_GLOBAL` | Host al que llama el frontend: `http://<VITE_HOST_GLOBAL>:3000`, donde escucha la API. |
-| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE` | Conexión MySQL de la API local. |
-| `FLEXA_BACK_URL` | URL del backend de FlexA para las notificaciones. |
+| `VITE_BACKGROUND_COLOR`, `VITE_BACKGROUND_COLOR_OPTIONS`, `VITE_TEXT_COLOR` | Colores de la interfaz (Adalmo: `#7372a8`). `VITE_TEXT_COLOR` vale para todos los textos, el icono de red y el logotipo. |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_DATABASE` | Conexión MySQL de la API local. Solo las tablets que aún no tienen clave de FlexA (*Config > Tablets > Clave*). |
+| `FLEXA_BACK_URL` | URL del backend de FlexA (hoy, para las notificaciones). Por defecto `https://flexa.adalmo.com:3002`. |
 | `NOTIFICATIONS_API_KEY` | Api key de la tablet en FlexA. |
-| `VITE_TENANT_ID`, `VITE_CLIENT_ID`, `VITE_CLIENT_SECRET` | Credenciales de Microsoft. Si falta alguna, no se muestra el botón de anticipos. |
+| `VITE_ANTICIPOS_ENABLED` | `true` → muestra el botón de anticipos. En las tablets antiguas el setup la deduce de las credenciales de Microsoft (`VITE_TENANT_ID`...) y después las borra del `.env`. |
 | `PRE_PROD` | `true` → la tablet se actualiza desde la rama `pre-prod`; vacío → `main`. |
 | `VITE_ENV` | Solo en desarrollo: `development` carga Vite (`localhost:5173`) en vez de `dist/`. |
 
@@ -78,31 +94,67 @@ tablets ya instaladas la reciban en la siguiente actualización nocturna.
 
 ## Cambiar la configuración de una tablet
 
+### Desde la propia tablet
+
+En la pantalla de inicio, pulsa **5 veces seguidas la etiqueta de versión** (abajo a la derecha) e
+introduce el PIN. Se asigna en FlexA (*Config > Tablets > PIN*); sin él
+el panel no se puede abrir. Permite cambiar
+delegación, empresa, colores, el botón de anticipos y el servidor de FlexA. Se aplica al guardar, sin recompilar.
+Tras 5 PIN fallidos se bloquea 5 minutos.
+
+La imagen de la pantalla de inicio es la de la empresa en FlexA (*Config > Empresas > Tablets*). La tablet la
+revisa cada 5 minutos y guarda una copia (`tablet-pantalla.json`) para cuando no haya red. Si la empresa no tiene,
+usa la que lleva la app.
+
+Los cambios se guardan en `tablet-config.json` (no se versiona) y **tienen prioridad sobre el `.env`**:
+si cambias una de esas variables en el `.env` y no se nota, usa *Restaurar valores originales*.
+
+### Desinstalar
+
+En el mismo panel, abajo: **Desinstalar FlexA de esta tablet**. Tras confirmar, Windows pide permiso de administrador
+(si se deniega, no se quita nada) y `desinstalar.ps1` borra la app, su configuración, los accesos directos, la tarea
+diaria y la regla del firewall. Git y Node.js se quedan. Solo actúa en `C:\FlexA_Tablet` o `C:\FichaFlex_Tablet_React`.
+La tablet sigue en FlexA: quita allí su clave si no se va a volver a instalar.
+
+### Editando el `.env`
+
 1. Edita el `.env` (acceso directo *Ver_Config_ENV*).
-2. En PowerShell, desde `C:\FichaFlex_Tablet_React`:
+2. En PowerShell, desde `C:\FlexA_Tablet`:
    ```powershell
    npm run build   # necesario si has cambiado alguna VITE_*
    ```
 3. Reinicia la app: cierra el proceso (Administrador de tareas → `electron.exe`) y abre
-   *Start_FichaFlex*, o reinicia la tablet.
+   *Start_FlexA*, o reinicia la tablet.
 
 ## Cómo se actualizan las tablets
 
 Cada noche a las 00:00, la tarea programada ejecuta `setup.ps1`, que:
 
-1. descarta cambios locales (`git reset --hard`) y se pone en `origin/main` u `origin/pre-prod` según `PRE_PROD`,
-2. ejecuta `npm install` y añade al `.env` las variables nuevas que falten,
-3. recompila los módulos nativos (`npm run rebuild`), hace el build y arranca la app.
+1. mira si hay commits nuevos en `origin/main` u `origin/pre-prod` según `PRE_PROD`. Si el propio
+   `setup.ps1` ha cambiado, continúa con el nuevo,
+2. añade al `.env` las variables nuevas que falten,
+3. prepara la versión nueva (`npm ci`, `rebuild`, build) en `C:\FlexA_Tablet_staging`, con la
+   app abierta. **Si algo falla aquí, la tablet sigue como estaba** y lo reintenta la noche siguiente,
+4. cierra la app, cambia de versión, la abre y espera a que `GET localhost:3000/api/health` devuelva la
+   versión nueva. **Si no arranca, vuelve a la anterior** y apunta el commit en `commit-fallido.txt`
+   para no reintentarlo.
+
+Si no hay nada nuevo no reinicia la app. El detalle queda en `deploy.log`. Para repetir el despliegue o
+reintentar un commit fallido: `.\setup.ps1 -Force`.
 
 Es decir: **lo que se mergea en `main` llega a todas las tablets de producción esa noche.**
 
 ### Publicar una versión
 
+Cada push y PR a `pre-prod` o `main` pasa por el CI (`.github/workflows/ci.yml`): tests, build y sintaxis
+de `setup.ps1`. El lint es solo informativo.
+
 1. Desarrolla en una rama y mergea en `pre-prod`. Las tablets de test (`PRE_PROD = true`) la
    reciben esa noche, o al momento si ejecutas `setup.ps1` en ellas.
 2. Sube la versión en `package.json` (`npm version patch|minor`). Se ve en pantalla y en FlexA.
 3. Ejecuta los tests (`npm test`) y comprueba la tablet de test.
-4. Mergea `pre-prod` en `main`.
+4. Fusiona la PR de `pre-prod` a `main`. La abre y la actualiza el CI tras cada push a `pre-prod` en
+   verde; nunca se fusiona sola. Al fusionarla, las tablets de producción se actualizan esa noche.
 
 ## Desarrollo local
 
@@ -148,6 +200,6 @@ Si al cambiar `babel.config.js` los tests siguen fallando igual, limpia la cach�
 | La tablet sale como desconectada en FlexA | ¿Está la app abierta? FlexA hace ping a la IP: si responde, la app está cerrada; si no, no hay red o está apagada. Revisa `logs.json`. |
 | Pantalla en blanco al arrancar | Falta `dist/index.html` o el build falló. Ejecuta `npm run build` a mano y revisa el error. |
 | Error de `better-sqlite3` / `NODE_MODULE_VERSION` | Módulo nativo compilado para otra versión: `npm run rebuild`. |
-| No sale el botón de anticipos | Faltan `VITE_TENANT_ID`, `VITE_CLIENT_ID` o `VITE_CLIENT_SECRET` en el `.env` (con el prefijo `VITE_`) o no se recompiló. |
+| No sale el botón de anticipos | Falta `VITE_ANTICIPOS_ENABLED = 'true'` en el `.env` o no se recompiló. |
 | No llegan avisos a RRHH | `FLEXA_BACK_URL` y `NOTIFICATIONS_API_KEY` en el `.env`, y la regla del evento en FlexA. Los errores aparecen en la consola de la API. |
-| La tablet no se actualiza | Tarea programada *FichaFlex_AutoStart_Diario* en el Programador de tareas. Ejecuta `setup.ps1` a mano para ver el error. |
+| La tablet no se actualiza | Tarea programada *FlexA_AutoStart_Diario* en el Programador de tareas. Mira `deploy.log` y si existe `commit-fallido.txt`. Tras corregirlo: `.\setup.ps1 -Force`. |

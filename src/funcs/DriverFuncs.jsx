@@ -1,15 +1,15 @@
 import axios from 'axios';
 import { showCustomToast } from '../components/CustomToast';
+import config from '../context/ConfigEnv';
 
 export async function processVehicleTrip({userData, selectedVehicle, kmsSubmit, kmsProximaRevisionManual}) {
   
-  const URL = import.meta.env.VITE_HOST_GLOBAL  || window.env?.VITE_HOST_GLOBAL || 'DEFAULT';
-
-  console.log('processVehicleTrip called with:' + `http://${URL}:3000/procesarRegistrosVehiculos`, { userData, URL, selectedVehicle, kmsSubmit, kmsProximaRevisionManual });  
+  console.log('processVehicleTrip called with:' + `http://${config.url}:3000/procesarRegistrosVehiculos`, { userData, selectedVehicle, kmsSubmit, kmsProximaRevisionManual });  
   console.log('Usuario:',  userData.data.nombre);
 
   try {
-      const response = await axios.post(`http://${URL}:3000/procesarRegistrosVehiculos`, { 
+      const response = await axios.post(`http://${config.url}:3000/procesarRegistrosVehiculos`, { 
+        id_user: userData.data.id_user,
         usuario: userData.data.nombre,
         inicio_viaje: userData.data.inicio_viaje,
         fin_viaje: userData.data.fin_viaje,

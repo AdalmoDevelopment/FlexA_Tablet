@@ -7,7 +7,7 @@ const NetworkStatus = () => {
   return (
     <div className="network-status">
       {isOnline ? (
-        <Wifi size={60} className="text-gray-300" />
+        <Wifi size={60} />
       ) : (
         <WifiOff size={60} className="text-red-300" />
       )}

@@ -1,0 +1,69 @@
+# Lo que entra en pre-prod o main llega esa noche a las tablets: aquí se comprueba antes.
+name: CI
+
+on:
+  pull_request:
+    branches: [main, pre-prod]
+  push:
+    branches: [main, pre-prod]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  comprobar:
+    # Windows, como las tablets
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Sintaxis de los .ps1 (PowerShell 5.1, el de las tablets)
+        shell: powershell
+        run: |
+          $errores = $null
+          foreach ($f in 'setup.ps1', 'desinstalar.ps1') {
+            [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\$f", [ref]$null, [ref]$errores)
+            if ($errores) { $errores | ForEach-Object { Write-Host $_ }; exit 1 }
+          }
+      # Informativo: hay errores antiguos por limpiar
+      - run: npm run lint
+        continue-on-error: true
+
+  # Con pre-prod en verde, deja abierta la PR a main. Fusionarla, que es lo que publica en producción, es manual
+  pr-a-main:
+    needs: comprobar
+    if: github.event_name == 'push' && github.ref == 'refs/heads/pre-prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Crear o actualizar la PR
+        run: |
+          if [ "$(git rev-list --count origin/main..HEAD)" = 0 ]; then echo "Nada que publicar"; exit 0; fi
+          titulo="Publicar $(jq -r .version package.json) en producción"
+          { echo "Al fusionar, las tablets de producción se actualizan esa noche."; echo
+            git log --no-merges --format='- %s (%h)' origin/main..HEAD; } > "$RUNNER_TEMP/cuerpo.md"
+          numero=$(gh pr list --base main --head pre-prod --state open --json number --jq '.[0].number // empty')
+          if [ -n "$numero" ]; then
+            gh pr edit "$numero" --title "$titulo" --body-file "$RUNNER_TEMP/cuerpo.md"
+          else
+            gh pr create --base main --head pre-prod --title "$titulo" --body-file "$RUNNER_TEMP/cuerpo.md"
+          fi
