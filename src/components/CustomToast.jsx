@@ -1,7 +1,8 @@
 // src/components/CustomToast.jsx
 import toast, { Toaster } from 'react-hot-toast';
 
-export const showCustomToast = ({ type = "success", message = "Mensaje por defecto", duration, height, width}) => {
+// id: con el mismo id se sustituye en vez de duplicarse. duration: Infinity para que se quede hasta toast.dismiss(id)
+export const showCustomToast = ({ type = "success", message = "Mensaje por defecto", duration, height, width, id, position = "top-center" }) => {
   const baseStyle = {
     height: height || "200px",
     width: width || "600px",
@@ -20,9 +21,10 @@ export const showCustomToast = ({ type = "success", message = "Mensaje por defec
     error: { background: "#ef4444" },   // Rojo
   };
 
-  toast(message, {
+  return toast(message, {
+    id,
     duration: duration || 3000,
-    position: "top-center",
+    position,
     style: {
       ...baseStyle,
       ...(colorStyles[type] || colorStyles.success),

@@ -10,6 +10,7 @@ import { useNetwork } from "../context/NetworkContext";
 import { useOfflineStore } from "../context/OfflineStoreContext";
 import config from "../context/ConfigEnv";
 import ConfigModal from "../components/ConfigModal";
+import AvisosTablet from "../components/AvisosTablet";
 
 // Acceso oculto al panel de configuración: pulsar varias veces seguidas la etiqueta de versión
 const TOQUES_CONFIG = 5;
@@ -296,6 +297,7 @@ useEffect(() => {
 			}}
 			autoFocus
 		/>
+		<AvisosTablet />
 		{configAbierta && <ConfigModal onClose={() => setConfigAbierta(false)} />}
 	  
 	</div>
