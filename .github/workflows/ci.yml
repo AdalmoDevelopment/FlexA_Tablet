@@ -28,6 +28,19 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # Como lo hace setup.ps1 en las tablets, en una copia limpia: avisa si falta una dependencia de producción
+      - name: Instalación como en las tablets
+        shell: powershell
+        run: |
+          git worktree add --detach "$env:RUNNER_TEMP\tablet" HEAD
+          Set-Location "$env:RUNNER_TEMP\tablet"
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund; if ($LASTEXITCODE) { exit 1 }
+          npm rebuild electron esbuild @tailwindcss/oxide; if ($LASTEXITCODE) { exit 1 }
+          npm run rebuild; if ($LASTEXITCODE) { exit 1 }
+          npm run build; if ($LASTEXITCODE) { exit 1 }
+          $env:ELECTRON_RUN_AS_NODE = '1'; $env:NODE_ENV = 'test'
+          & .\node_modules\electron\dist\electron.exe -e "new (require('better-sqlite3'))(':memory:'); import('./api/index.js').then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })"
+          if ($LASTEXITCODE) { exit 1 }
       - name: Sintaxis de los .ps1 (PowerShell 5.1, el de las tablets)
         shell: powershell
         run: |

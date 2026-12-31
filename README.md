@@ -9,8 +9,9 @@ kiosko (pantalla completa, sin marco, se reabre sola si se cierra).
 ```
 Tablet (Windows)
 └─ Electron (electron/main.cjs) ── ventana kiosko con el build de React (dist/)
-   ├─ API local Express :3000 (api/index.js) ── MySQL de FlexA (registros_new, pausas, ...)
-   │                                         └─ FlexA /api/notifications/emit (avisos)
+   ├─ API local Express :3000 (api/index.js) ─┬─ con clave: FlexA /api/tablet/* (fichajes, latido, avisos)
+   │                                         ├─ sin clave: MySQL de FlexA directamente (registros_new, pausas, ...)
+   │                                         └─ FlexA /api/notifications/emit (notificaciones a RRHH)
    └─ SQLite local (electron/local.db) ── modo offline, DESACTIVADO (ver abajo)
 ```
 
@@ -20,12 +21,14 @@ Tablet (Windows)
   locales con los del servidor. Sin conexión, la tablet muestra "Dispositivo sin conexión" y no
   deja fichar. El código (`FichajesPageOffline.jsx`, `electron/db.cjs`, la sincronización en
   `NetworkContext.jsx`) sigue en el repo, comentado o sin usar.
-- **API local** (`api/index.js`): la arranca Electron al iniciar. Además de los endpoints,
-  manda cada minuto un latido a la tabla `tablets` (versión, IP, `last_conn`) que FlexA muestra
-  en *Config > Tablets*.
+- **API local** (`api/index.js`): la arranca Electron al iniciar. Con la clave de FlexA (`tablet-config.json`)
+  reenvía cada petición a FlexA; sin ella va a MySQL con las credenciales del `.env` (tablets antiguas).
+  Al arrancar y cada minuto manda un latido (versión, IP, `last_conn`) que FlexA muestra en *Config > Tablets*,
+  y recibe con él el PIN del panel y los avisos para la pantalla.
 - **Notificaciones**: los anticipos y los fichajes en día no laboral se envían a FlexA, que decide
   destinatarios y plantilla según la regla del `event_type` en *Config → Notificaciones*.
-- **Logs**: `logs.json` en la raíz del proyecto (arranques, caídas del renderer, errores globales).
+- **Logs**: `logs.json` en la raíz del proyecto (arranques, caídas del renderer, errores globales) y
+  `deploy.log` (última instalación o actualización).
 
 ## Instalar una tablet nueva
 
@@ -43,8 +46,12 @@ preguntar nada. Lleva un código de un solo uso que caduca a las 24 h: la tablet
 clave y la guarda en `tablet-config.json`. Si la instalación falla después de ese paso, se puede
 volver a abrir el mismo asistente. Si el código ya está gastado o caducado, descarga otro.
 
-En una tablet ya instalada sirve para pasarla a FlexA: conserva el `.env` y cambia la clave, la
-empresa, los colores y la rama.
+En una tablet ya instalada sirve para pasarla a FlexA o para darle una clave nueva: conserva el `.env` y cambia la
+clave, la empresa, los colores y la rama.
+
+> No pulses *Generar clave* en FlexA después de usar el asistente: la clave nueva anula al momento la que puso el
+> asistente y la tablet deja de poder fichar. Ese botón es solo para configurar una tablet a mano (campo *Clave de
+> FlexA* del panel).
 
 ### A mano, con `setup.ps1`
 
@@ -89,6 +96,9 @@ la tarea, los accesos directos y la regla del firewall.
 > Las variables `VITE_*` se **incrustan en el build** al compilar: cambiarlas no tiene efecto
 > hasta ejecutar `npm run build`. Las demás las lee la API al arrancar.
 
+Lo que use la app en la tablet (también para compilar: vite, plugins) va en `dependencies`; lo que solo sirve para
+desarrollar (tests, lint, empaquetado), en `devDependencies`. La CI instala como las tablets y avisa si falta algo.
+
 Si se añade una variable nueva, añádela también a `$envDefaults` en `setup.ps1` para que las
 tablets ya instaladas la reciban en la siguiente actualización nocturna.
 
@@ -97,10 +107,10 @@ tablets ya instaladas la reciban en la siguiente actualización nocturna.
 ### Desde la propia tablet
 
 En la pantalla de inicio, pulsa **5 veces seguidas la etiqueta de versión** (abajo a la derecha) e
-introduce el PIN. Se asigna en FlexA (*Config > Tablets > PIN*); sin él
-el panel no se puede abrir. Permite cambiar
-delegación, empresa, colores, el botón de anticipos y el servidor de FlexA. Se aplica al guardar, sin recompilar.
-Tras 5 PIN fallidos se bloquea 5 minutos.
+introduce el PIN. Se asigna en FlexA (*Config > Tablets > PIN*); sin él el panel no se puede abrir. La tablet
+guarda el último que conoce (`tablet-pin.json`), así que el panel se abre también sin red o con la clave rechazada.
+Permite cambiar delegación, empresa, colores, el botón de anticipos, el servidor y la clave de FlexA. Se aplica al
+guardar, sin recompilar. Tras 5 PIN fallidos se bloquea 5 minutos.
 
 La imagen de la pantalla de inicio es la de la empresa en FlexA (*Config > Empresas > Tablets*). La tablet la
 revisa cada 5 minutos y guarda una copia (`tablet-pantalla.json`) para cuando no haya red. Si la empresa no tiene,
@@ -108,6 +118,13 @@ usa la que lleva la app.
 
 Los cambios se guardan en `tablet-config.json` (no se versiona) y **tienen prioridad sobre el `.env`**:
 si cambias una de esas variables en el `.env` y no se nota, usa *Restaurar valores originales*.
+
+### Avisos en la pantalla
+
+En FlexA, *Config > Tablets > Avisos*: un texto ("Corte de luz hoy a las 15:00") para una tablet o para todas, con
+hora de fin opcional. La tablet lo recoge con el latido y lo enseña abajo, como las demás notificaciones, hasta que
+se quita en FlexA o llega la hora de fin (tarda hasta un minuto en salir y en irse). No coge el foco: se puede fichar
+con el aviso puesto. Necesita la migración `2026-12-17_tablets_avisos.sql` de FlexA.
 
 ### Desinstalar
 
@@ -133,8 +150,10 @@ Cada noche a las 00:00, la tarea programada ejecuta `setup.ps1`, que:
 1. mira si hay commits nuevos en `origin/main` u `origin/pre-prod` según `PRE_PROD`. Si el propio
    `setup.ps1` ha cambiado, continúa con el nuevo,
 2. añade al `.env` las variables nuevas que falten,
-3. prepara la versión nueva (`npm ci`, `rebuild`, build) en `C:\FlexA_Tablet_staging`, con la
-   app abierta. **Si algo falla aquí, la tablet sigue como estaba** y lo reintenta la noche siguiente,
+3. prepara la versión nueva en `C:\FlexA_Tablet_staging`, con la app abierta: instala solo las `dependencies`
+   (`npm ci --omit=dev --ignore-scripts` y los scripts de electron, esbuild y tailwind), descarga `better-sqlite3`
+   ya compilado para Electron (`npm run rebuild`) y compila. No compila nada en la tablet, así que no depende de la
+   versión de Node.js ni necesita Python o Visual Studio. **Si algo falla aquí, la tablet sigue como estaba** y lo reintenta la noche siguiente,
 4. cierra la app, cambia de versión, la abre y espera a que `GET localhost:3000/api/health` devuelva la
    versión nueva. **Si no arranca, vuelve a la anterior** y apunta el commit en `commit-fallido.txt`
    para no reintentarlo.
@@ -147,7 +166,7 @@ Es decir: **lo que se mergea en `main` llega a todas las tablets de producción 
 ### Publicar una versión
 
 Cada push y PR a `pre-prod` o `main` pasa por el CI (`.github/workflows/ci.yml`): tests, build y sintaxis
-de `setup.ps1`. El lint es solo informativo.
+de `setup.ps1` y `desinstalar.ps1`. El lint es solo informativo.
 
 1. Desarrolla en una rama y mergea en `pre-prod`. Las tablets de test (`PRE_PROD = true`) la
    reciben esa noche, o al momento si ejecutas `setup.ps1` en ellas.
@@ -183,8 +202,10 @@ npm test
 
 - `tests/api.test.js`: importa la **API real** (`api/index.js`) con MySQL, `dotenv` y `fetch`
   mockeados. Cubre validación de tarjeta, fichajes (transacción, rollback, fecha de turno
-  nocturno, pausas), avisos de día no laboral a FlexA, viajes con vehículo y anticipos. No
-  necesita BD ni red.
+  nocturno, pausas), avisos de día no laboral a FlexA, viajes con vehículo, anticipos, el reenvío a FlexA
+  con clave, el panel de configuración (PIN, cambios, desinstalar), la imagen de inicio y los avisos.
+  No necesita BD ni red.
+- `tests/saveOfflineLog.test.js`: guardado de fichajes del modo offline (desactivado).
 - `tests/fichajeLogic.test.js`: reglas de qué acciones se permiten en cada estado (`src/funcs/fichajeLogic.js`).
 
 Cuando cambies un endpoint, añade el caso a `tests/api.test.js` y **ejecuta los tests antes de
@@ -197,6 +218,9 @@ Si al cambiar `babel.config.js` los tests siguen fallando igual, limpia la cach�
 
 | Síntoma | Qué mirar |
 | --- | --- |
+| No lee tarjetas / nada funciona, pero hay red | Si tiene clave y FlexA ya no la reconoce (se generó otra), todo falla. Panel de la tablet: dirá "FlexA no reconoce la clave". Ejecuta en ella un asistente nuevo. |
+| "Esta tablet no tiene PIN" | Asígnalo en FlexA, *Config > Tablets > PIN*. Si no puede consultarlo, el panel dice el motivo (clave rechazada o sin conexión). |
+| No sale un aviso | Tarda hasta un minuto. La tablet tiene que estar latiendo (conectada en FlexA) y la migración de avisos, aplicada. |
 | La tablet sale como desconectada en FlexA | ¿Está la app abierta? FlexA hace ping a la IP: si responde, la app está cerrada; si no, no hay red o está apagada. Revisa `logs.json`. |
 | Pantalla en blanco al arrancar | Falta `dist/index.html` o el build falló. Ejecuta `npm run build` a mano y revisa el error. |
 | Error de `better-sqlite3` / `NODE_MODULE_VERSION` | Módulo nativo compilado para otra versión: `npm run rebuild`. |
