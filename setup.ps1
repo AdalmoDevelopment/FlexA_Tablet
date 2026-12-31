@@ -16,10 +16,26 @@ param(
     # Para probar el script: no toca accesos directos, firewall ni tarea programada
     [switch]$SoloDespliegue,
     # Para probar el script: puerto de la API local
-    [int]$puerto = 3000
+    [int]$puerto = 3000,
+    # Fichero en el que se apunta el paso en curso, para la ventana del asistente (una línea "PASO x", "ERROR x" o "FIN").
+    # A su lado, en "<fichero>.log", todo lo que sale por pantalla
+    [string]$Progreso
 )
 
 $ErrorActionPreference = "Stop"
+
+# Sin la edición rápida de la consola: con ella, un clic en la ventana deja el setup parado hasta pulsar Enter
+try {
+    Add-Type -Namespace FlexA -Name Consola -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int h);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);
+'@
+    $entrada = [FlexA.Consola]::GetStdHandle(-10)
+    [uint32]$modo = 0
+    # 0x40: edición rápida; 0x80: necesario para que Windows aplique el cambio
+    if ([FlexA.Consola]::GetConsoleMode($entrada, [ref]$modo)) { [void][FlexA.Consola]::SetConsoleMode($entrada, ($modo -band -bnot 0x40) -bor 0x80) }
+} catch { }
 
 # Hermanas de la del proyecto (mismo disco): mover node_modules entre ellas es un renombrado
 $stagingDir = "${projectDir}_staging"
@@ -138,16 +154,14 @@ function Register-Tablet($datos) {
 function Check-Git {
     if (-not (Get-Command git -ErrorAction SilentlyContinue) -and $Config) { Install-Git }
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-        Write-Host "Git no está instalado. Instálalo desde https://git-scm.com/download/win"
-        exit 1
+        throw "Git no está instalado. Instálalo desde https://git-scm.com/download/win"
     }
 }
 
 function Check-Node {
     if (-not (Get-Command node -ErrorAction SilentlyContinue) -and $Config) { Install-Node }
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-        Write-Host "Node.js no está instalado. Instálalo desde https://nodejs.org/en/download/"
-        exit 1
+        throw "Node.js no está instalado. Instálalo desde https://nodejs.org/en/download/"
     }
 }
 
@@ -259,6 +273,42 @@ function Update-Origin {
 }
 
 # Deja la versión $commit compilada en $stagingDir sin tocar la que está en marcha
+# Lo mínimo para que la app arranque. Un node_modules a medias (instalación cortada) no cuenta: se vuelve a preparar
+function Test-Completa([string]$dir) {
+    (Test-Path "$dir\dist\index.html") -and (Test-Path "$dir\node_modules\electron\path.txt") -and (Test-Path "$dir\node_modules\electron\dist\electron.exe")
+}
+
+# Lo mismo que node_modules\electron\install.js, sin Node: zip de la versión de package.json (caché de Electron o
+# GitHub), comprobado con su checksums.json, descomprimido en dist y path.txt apuntando al ejecutable
+function Install-Electron([string]$electronDir) {
+    $version = (Get-Content -LiteralPath "$electronDir\package.json" -Raw | ConvertFrom-Json).version
+    $arch = switch ($env:PROCESSOR_ARCHITECTURE) { 'ARM64' { 'arm64' } 'x86' { 'ia32' } default { 'x64' } }
+    $zipName = "electron-v$version-win32-$arch.zip"
+    $sha = (Get-Content -LiteralPath "$electronDir\checksums.json" -Raw | ConvertFrom-Json).$zipName
+    if (-not $sha) { throw "No hay checksum para $zipName" }
+
+    $zip = Get-ChildItem -Path "$env:LOCALAPPDATA\electron\Cache" -Filter $zipName -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $sha } |
+        Select-Object -First 1 -ExpandProperty FullName
+    if (-not $zip) {
+        $zip = Join-Path $env:TEMP $zipName
+        $url = "https://github.com/electron/electron/releases/download/v$version/$zipName"
+        Write-Host "Descargando $url"
+        $ProgressPreference = 'SilentlyContinue'   # con la barra de progreso Invoke-WebRequest va muchísimo más lento
+        Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) {
+            Remove-Item -LiteralPath $zip -Force
+            throw "El zip de Electron descargado no es el esperado (¿proxy o antivirus?)"
+        }
+    }
+
+    Remove-Dir "$electronDir\dist"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$electronDir\dist")
+    if (Test-Path "$electronDir\dist\electron.d.ts") { Move-Item -LiteralPath "$electronDir\dist\electron.d.ts" -Destination $electronDir -Force }
+    [IO.File]::WriteAllText("$electronDir\path.txt", "electron.exe")
+}
+
 function Build-Staging([string]$commit) {
     Remove-Dir $stagingDir
     Invoke-Checked "git worktree prune"
@@ -268,11 +318,23 @@ function Build-Staging([string]$commit) {
     try {
         # Solo lo que hace falta para compilar y ejecutar (sin tests, lint ni empaquetado) y sin scripts de instalación:
         # better-sqlite3 se compilaría para el Node de la tablet, que no lo usa, y sin versión precompilada para ese
-        # Node (p. ej. Node 26) pediría Python y Visual Studio. Solo los scripts que sí hacen falta
+        # Node (p. ej. Node 26) pediría Python y Visual Studio
         Invoke-Checked "npm ci --omit=dev --ignore-scripts --no-audit --no-fund"
-        Invoke-Checked "npm rebuild electron esbuild @tailwindcss/oxide"
+        # Los dos instaladores que sí hacen falta, sin pasar por npm: las versiones nuevas restringen estos scripts
+        Invoke-Checked "node node_modules\electron\install.js"
+        Invoke-Checked "node node_modules\esbuild\install.js"
+        # Con Node 26 el instalador de Electron deja el zip a medio descomprimir y aun así sale sin error
+        if (-not (Test-Path "node_modules\electron\path.txt") -or -not (Test-Path "node_modules\electron\dist\electron.exe")) {
+            Write-Host "El instalador de Electron no ha terminado: lo descargo y descomprimo desde aquí"
+            Install-Electron (Join-Path $stagingDir "node_modules\electron")
+        }
+        # Sin el ejecutable la app no arranca: mejor parar aquí, con la versión en marcha intacta
+        if (-not (Test-Path "node_modules\electron\path.txt") -or -not (Test-Path "node_modules\electron\dist\electron.exe")) {
+            throw "Electron no se ha descargado bien (¿red o antivirus?). Revisa que se llegue a github.com y que el antivirus no bloquee electron.exe"
+        }
         # better-sqlite3 para Electron, ya compilado. Solo lo usa el modo offline, que está desactivado: si falla no impide fichar
-        try { Invoke-Checked "npm run rebuild" } catch { Write-Host "AVISO: $_" }
+        # Con el Node que lleva Electron, no con el de la tablet: el CLI de @electron/rebuild no arranca con Node 26
+        try { Invoke-Checked "set ELECTRON_RUN_AS_NODE=1&& node_modules\electron\dist\electron.exe node_modules\@electron\rebuild\lib\cli.js -f -w better-sqlite3" } catch { Write-Host "AVISO: $_" }
         Invoke-Checked "npm run build"
         if (-not (Test-Path "dist\index.html")) { throw "El build no ha generado dist\index.html" }
     } finally { Pop-Location }
@@ -290,7 +352,7 @@ function Switch-Version([string]$commit, [string]$previous) {
     $version = (Get-Content (Join-Path $stagingDir "package.json") -Raw -Encoding UTF8 | ConvertFrom-Json).version
     Remove-Dir $prevDir
     New-Item -ItemType Directory -Path $prevDir | Out-Null
-    $canRollback = $previous -and (Test-Path "node_modules") -and (Test-Path "dist\index.html")
+    $canRollback = $previous -and (Test-Completa $projectDir)
     try {
         Stop-App
         Move-Build $projectDir $prevDir
@@ -328,7 +390,18 @@ if ($Config) {
     if (-not $instalacion.flexaUrl -or -not $instalacion.codigo) { throw "El fichero de configuración no es válido: $Config" }
 }
 
+# Para la ventana del asistente. Que falle no puede parar la instalación
+function Write-Progreso([string]$linea) {
+    if (-not $Progreso) { return }
+    try { Add-Content -LiteralPath $Progreso -Value $linea -Encoding UTF8 } catch { }
+}
+function Paso([string]$clave) { Write-Progreso "PASO $clave" }
+if ($Progreso) { try { Start-Transcript -Path "$Progreso.log" -Append | Out-Null } catch { } }
+# Un error que no recoge nadie termina el script: antes, que la ventana lo sepa
+trap { Write-Progreso "ERROR $($_.Exception.Message)"; break }
+
 # Chequeos
+Paso "requisitos"
 Check-Git
 Check-Node
 
@@ -366,6 +439,7 @@ if ($instalacion) {
 Write-Host "Rama a desplegar: $branch"
 
 # Clonar o traer los cambios (aún sin aplicarlos)
+Paso "descarga"
 if (-not (Test-Path $projectDir)) {
     Write-Host "Carpeta no existe. Clonando repo..."
     Invoke-Checked "git clone -b $branch `"$gitRepoUrl`" `"$projectDir`""
@@ -374,7 +448,7 @@ Set-Location $projectDir
 
 try { Start-Transcript -Path (Join-Path $projectDir "deploy.log") | Out-Null } catch { Write-Host "Sin log: $_" }
 
-if ($instalacion) { Register-Tablet $instalacion }
+if ($instalacion) { Paso "registro"; Register-Tablet $instalacion }
 
 # Crear el .env con las respuestas del formulario (instalación nueva) o completar el existente
 if ($isNewInstall -and $instalacion) {
@@ -432,6 +506,7 @@ $startCommand = "cd '$projectDir'; if (-not (Test-Path 'dist\index.html')) { npm
 $powershellPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 # Que falle algo de esto (permisos, antivirus) no impide actualizar la app
+Paso "arranque"
 if (-not $SoloDespliegue) { try {
 
 # Crear acceso directo para iniciar app. Se recrea siempre para que los cambios en
@@ -496,6 +571,7 @@ else { Write-Host "AVISO: no se pudo programar la tarea diaria (¿sin permisos d
 
 # Actualizar la app. Va lo último: los accesos directos y la tarea quedan listos aunque esto falle
 $exitCode = 0
+Paso "app"
 try {
     # Sin red no hay nada que actualizar, pero la app tiene que quedar abierta igualmente
     Update-Origin
@@ -513,8 +589,10 @@ try {
         Invoke-Checked "git show ${target}:setup.ps1 > `"$newSetup`""
         if (Select-String -Path $newSetup -Pattern '[switch]$Relanzado' -SimpleMatch -Quiet) {
             Write-Host "Hay un setup.ps1 nuevo: continúo con él"
-            try { Stop-Transcript | Out-Null } catch { }
+            # Los dos registros (deploy.log y el del asistente): el nuevo los vuelve a abrir
+            foreach ($i in 1..2) { try { Stop-Transcript | Out-Null } catch { } }
             $setupArgs = @("-projectDir", $projectDir, "-gitRepoUrl", $gitRepoUrl, "-puerto", $puerto, "-Relanzado")
+            if ($Progreso) { $setupArgs += @("-Progreso", $Progreso) }
             if ($Force) { $setupArgs += "-Force" }
             if ($SoloDespliegue) { $setupArgs += "-SoloDespliegue" }
             & $powershellPath -NoProfile -ExecutionPolicy Bypass -File $newSetup @setupArgs
@@ -522,7 +600,7 @@ try {
         }
     }
 
-    $complete = (Test-Path "node_modules") -and (Test-Path "dist\index.html")
+    $complete = Test-Completa $projectDir
     $failed = if (Test-Path $failedFile) { (Get-Content $failedFile -TotalCount 1).Trim() }
 
     if ($target -eq $failed -and -not $Force) {
@@ -535,6 +613,7 @@ try {
     } else {
         Write-Host "Actualizando de $current a $target..."
         Build-Staging $target
+        Paso "inicio"
         Switch-Version $target $current
         if (Test-Path $failedFile) { Remove-Item $failedFile }
         Remove-UnusedEnvVars
@@ -542,18 +621,20 @@ try {
     }
 } catch {
     Write-Host "ERROR: $_"
+    Write-Progreso "ERROR $_"
     $exitCode = 1
 }
 
 # Pase lo que pase, la app tiene que quedar abierta
 if (-not (Test-App "")) {
     Write-Host "La app no responde: la arranco"
-    try { Stop-App; Start-App } catch { Write-Host "ERROR: $_"; $exitCode = 1 }
+    try { Stop-App; Start-App } catch { Write-Host "ERROR: $_"; Write-Progreso "ERROR La app no arranca: $_"; $exitCode = 1 }
 }
 
 try { Remove-Dir $stagingDir; git worktree prune } catch { Write-Host "AVISO: $_" }
 try { Stop-Transcript | Out-Null } catch { }
 if ($exitCode -ne 0) { exit $exitCode }
+Write-Progreso "FIN"
 
 if ($instalacion) { Write-Host "Tablet '$($instalacion.tablet)' instalada. En un minuto saldrá conectada en FlexA, Config > Tablets." }
 Write-Host "Listo. Se crearon accesos directos en el escritorio y el arranque automático tras reinicio."

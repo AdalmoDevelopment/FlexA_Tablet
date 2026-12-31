@@ -49,11 +49,13 @@ const FichajesPage = ({ onValidCard, userData}) => {
         fetchVehicleInfo();
     },[]);
 
+    // Tiempo desde horaInicio, cada segundo. Sin horaInicio (no hay pausa en curso), nada
     const useRealTimePause = (horaInicio) => {
         const [pausa, setPausa] = useState("00:00:00");
         
 
         useEffect(() => {
+            if (!horaInicio) return;
             const toSec = h => h.split(":").reduce((a, b) => a * 60 + +b);
 
             const update = () => {
@@ -95,6 +97,8 @@ const FichajesPage = ({ onValidCard, userData}) => {
         userData.data.pause !== '00:00:00' && userData.data.restart === '00:00:00' ?
         'processing' :
         'available';
+    // Los hooks no pueden llamarse dentro de una condición: se llama siempre y solo cuenta con la pausa en curso
+    const contadorPausa = useRealTimePause(pauseState === 'processing' ? userData.data.pause : null);
     // Con una comida o una pausa en curso solo se puede terminar esa
     const enCurso = breakState === 'processing' || pauseState === 'processing';
     const tripState =
@@ -192,7 +196,7 @@ const FichajesPage = ({ onValidCard, userData}) => {
                     tipo={pauseState === 'processing' ? 'finalizarPausa' : 'iniciarPausa'}
                     onClick={() => handlePressButton('pause_restart', userData, onValidCard)}
                     bloqueado={breakState === 'processing'}
-                    contador={pauseState === 'processing' ? useRealTimePause(userData.data.pause) : ''}
+                    contador={pauseState === 'processing' ? contadorPausa : ''}
                 />
                 {/* <div>
                     <h2 style={{

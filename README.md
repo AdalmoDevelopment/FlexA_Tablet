@@ -151,8 +151,10 @@ Cada noche a las 00:00, la tarea programada ejecuta `setup.ps1`, que:
    `setup.ps1` ha cambiado, continúa con el nuevo,
 2. añade al `.env` las variables nuevas que falten,
 3. prepara la versión nueva en `C:\FlexA_Tablet_staging`, con la app abierta: instala solo las `dependencies`
-   (`npm ci --omit=dev --ignore-scripts` y los scripts de electron, esbuild y tailwind), descarga `better-sqlite3`
-   ya compilado para Electron (`npm run rebuild`) y compila. No compila nada en la tablet, así que no depende de la
+   (`npm ci --omit=dev --ignore-scripts` y los instaladores de electron y esbuild). Si falta `electron.exe` (con Node 26 el
+   instalador de Electron lo deja a medias sin dar error), descarga el zip de Electron desde PowerShell y lo comprueba con su
+   checksum. Luego descarga `better-sqlite3` ya compilado para Electron (`@electron/rebuild`, ejecutado con el Node de
+   Electron) y compila. No compila nada en la tablet, así que no depende de la
    versión de Node.js ni necesita Python o Visual Studio. **Si algo falla aquí, la tablet sigue como estaba** y lo reintenta la noche siguiente,
 4. cierra la app, cambia de versión, la abre y espera a que `GET localhost:3000/api/health` devuelva la
    versión nueva. **Si no arranca, vuelve a la anterior** y apunta el commit en `commit-fallido.txt`
@@ -226,4 +228,5 @@ Si al cambiar `babel.config.js` los tests siguen fallando igual, limpia la cach�
 | Error de `better-sqlite3` / `NODE_MODULE_VERSION` | Módulo nativo compilado para otra versión: `npm run rebuild`. |
 | No sale el botón de anticipos | Falta `VITE_ANTICIPOS_ENABLED = 'true'` en el `.env` o no se recompiló. |
 | No llegan avisos a RRHH | `FLEXA_BACK_URL` y `NOTIFICATIONS_API_KEY` en el `.env`, y la regla del evento en FlexA. Los errores aparecen en la consola de la API. |
+| "Electron failed to install correctly" | No se descargó `electron.exe` (red o antivirus). En `C:\FlexA_Tablet`: `node node_modules\electron\install.js` y mira el error. |
 | La tablet no se actualiza | Tarea programada *FlexA_AutoStart_Diario* en el Programador de tareas. Mira `deploy.log` y si existe `commit-fallido.txt`. Tras corregirlo: `.\setup.ps1 -Force`. |

@@ -30,4 +30,13 @@ export default [
       ],
     },
   },
+  // La API local y la configuración corren en Node, no en el navegador
+  {
+    files: ['api/**/*.js', '*.config.js', 'jest.setup.js'],
+    languageOptions: { globals: globals.node },
+  },
+  {
+    files: ['tests/**/*.{js,jsx}'],
+    languageOptions: { globals: { ...globals.node, ...globals.jest } },
+  },
 ]
