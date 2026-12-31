@@ -24,6 +24,19 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Sin la edición rápida de la consola: con ella, un clic en la ventana deja el setup parado hasta pulsar Enter
+try {
+    Add-Type -Namespace FlexA -Name Consola -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int h);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);
+'@
+    $entrada = [FlexA.Consola]::GetStdHandle(-10)
+    [uint32]$modo = 0
+    # 0x40: edición rápida; 0x80: necesario para que Windows aplique el cambio
+    if ([FlexA.Consola]::GetConsoleMode($entrada, [ref]$modo)) { [void][FlexA.Consola]::SetConsoleMode($entrada, ($modo -band -bnot 0x40) -bor 0x80) }
+} catch { }
+
 # Hermanas de la del proyecto (mismo disco): mover node_modules entre ellas es un renombrado
 $stagingDir = "${projectDir}_staging"
 $prevDir = "${projectDir}_prev"
@@ -265,6 +278,37 @@ function Test-Completa([string]$dir) {
     (Test-Path "$dir\dist\index.html") -and (Test-Path "$dir\node_modules\electron\path.txt") -and (Test-Path "$dir\node_modules\electron\dist\electron.exe")
 }
 
+# Lo mismo que node_modules\electron\install.js, sin Node: zip de la versión de package.json (caché de Electron o
+# GitHub), comprobado con su checksums.json, descomprimido en dist y path.txt apuntando al ejecutable
+function Install-Electron([string]$electronDir) {
+    $version = (Get-Content -LiteralPath "$electronDir\package.json" -Raw | ConvertFrom-Json).version
+    $arch = switch ($env:PROCESSOR_ARCHITECTURE) { 'ARM64' { 'arm64' } 'x86' { 'ia32' } default { 'x64' } }
+    $zipName = "electron-v$version-win32-$arch.zip"
+    $sha = (Get-Content -LiteralPath "$electronDir\checksums.json" -Raw | ConvertFrom-Json).$zipName
+    if (-not $sha) { throw "No hay checksum para $zipName" }
+
+    $zip = Get-ChildItem -Path "$env:LOCALAPPDATA\electron\Cache" -Filter $zipName -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $sha } |
+        Select-Object -First 1 -ExpandProperty FullName
+    if (-not $zip) {
+        $zip = Join-Path $env:TEMP $zipName
+        $url = "https://github.com/electron/electron/releases/download/v$version/$zipName"
+        Write-Host "Descargando $url"
+        $ProgressPreference = 'SilentlyContinue'   # con la barra de progreso Invoke-WebRequest va muchísimo más lento
+        Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) {
+            Remove-Item -LiteralPath $zip -Force
+            throw "El zip de Electron descargado no es el esperado (¿proxy o antivirus?)"
+        }
+    }
+
+    Remove-Dir "$electronDir\dist"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$electronDir\dist")
+    if (Test-Path "$electronDir\dist\electron.d.ts") { Move-Item -LiteralPath "$electronDir\dist\electron.d.ts" -Destination $electronDir -Force }
+    [IO.File]::WriteAllText("$electronDir\path.txt", "electron.exe")
+}
+
 function Build-Staging([string]$commit) {
     Remove-Dir $stagingDir
     Invoke-Checked "git worktree prune"
@@ -279,12 +323,18 @@ function Build-Staging([string]$commit) {
         # Los dos instaladores que sí hacen falta, sin pasar por npm: las versiones nuevas restringen estos scripts
         Invoke-Checked "node node_modules\electron\install.js"
         Invoke-Checked "node node_modules\esbuild\install.js"
+        # Con Node 26 el instalador de Electron deja el zip a medio descomprimir y aun así sale sin error
+        if (-not (Test-Path "node_modules\electron\path.txt") -or -not (Test-Path "node_modules\electron\dist\electron.exe")) {
+            Write-Host "El instalador de Electron no ha terminado: lo descargo y descomprimo desde aquí"
+            Install-Electron (Join-Path $stagingDir "node_modules\electron")
+        }
         # Sin el ejecutable la app no arranca: mejor parar aquí, con la versión en marcha intacta
         if (-not (Test-Path "node_modules\electron\path.txt") -or -not (Test-Path "node_modules\electron\dist\electron.exe")) {
             throw "Electron no se ha descargado bien (¿red o antivirus?). Revisa que se llegue a github.com y que el antivirus no bloquee electron.exe"
         }
         # better-sqlite3 para Electron, ya compilado. Solo lo usa el modo offline, que está desactivado: si falla no impide fichar
-        try { Invoke-Checked "npm run rebuild" } catch { Write-Host "AVISO: $_" }
+        # Con el Node que lleva Electron, no con el de la tablet: el CLI de @electron/rebuild no arranca con Node 26
+        try { Invoke-Checked "set ELECTRON_RUN_AS_NODE=1&& node_modules\electron\dist\electron.exe node_modules\@electron\rebuild\lib\cli.js -f -w better-sqlite3" } catch { Write-Host "AVISO: $_" }
         Invoke-Checked "npm run build"
         if (-not (Test-Path "dist\index.html")) { throw "El build no ha generado dist\index.html" }
     } finally { Pop-Location }

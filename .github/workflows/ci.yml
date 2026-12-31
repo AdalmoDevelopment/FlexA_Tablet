@@ -37,7 +37,7 @@ jobs:
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund; if ($LASTEXITCODE) { exit 1 }
           node node_modules\electron\install.js; if ($LASTEXITCODE) { exit 1 }
           node node_modules\esbuild\install.js; if ($LASTEXITCODE) { exit 1 }
-          npm run rebuild; if ($LASTEXITCODE) { exit 1 }
+          cmd /d /c "set ELECTRON_RUN_AS_NODE=1&& node_modules\electron\dist\electron.exe node_modules\@electron\rebuild\lib\cli.js -f -w better-sqlite3"; if ($LASTEXITCODE) { exit 1 }
           npm run build; if ($LASTEXITCODE) { exit 1 }
           $env:ELECTRON_RUN_AS_NODE = '1'; $env:NODE_ENV = 'test'
           & .\node_modules\electron\dist\electron.exe -e "new (require('better-sqlite3'))(':memory:'); import('./api/index.js').then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })"
