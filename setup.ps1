@@ -266,8 +266,12 @@ function Build-Staging([string]$commit) {
     Copy-Item -LiteralPath $envFilePath -Destination (Join-Path $stagingDir ".env")
     Push-Location $stagingDir
     try {
-        Invoke-Checked "npm ci --no-audit --no-fund"
-        # Solo lo usa el modo offline, que está desactivado: si falla no impide fichar
+        # Solo lo que hace falta para compilar y ejecutar (sin tests, lint ni empaquetado) y sin scripts de instalación:
+        # better-sqlite3 se compilaría para el Node de la tablet, que no lo usa, y sin versión precompilada para ese
+        # Node (p. ej. Node 26) pediría Python y Visual Studio. Solo los scripts que sí hacen falta
+        Invoke-Checked "npm ci --omit=dev --ignore-scripts --no-audit --no-fund"
+        Invoke-Checked "npm rebuild electron esbuild @tailwindcss/oxide"
+        # better-sqlite3 para Electron, ya compilado. Solo lo usa el modo offline, que está desactivado: si falla no impide fichar
         try { Invoke-Checked "npm run rebuild" } catch { Write-Host "AVISO: $_" }
         Invoke-Checked "npm run build"
         if (-not (Test-Path "dist\index.html")) { throw "El build no ha generado dist\index.html" }
